@@ -43,6 +43,8 @@ export interface ParsedDocument {
   blocks: Block[]
 }
 
+export type DocumentSource = 'reply' | 'draft'
+
 // ── Cleaning ───────────────────────────────────────────────────────────────
 
 const LEAD_IN = /^(sure|certainly|of course|absolutely|great|okay|ok|here(?:'s| is| are)|below is|i(?:'ve| have)\b|i(?:'ll| will)\b)/i
@@ -201,8 +203,8 @@ export function inlinesToText(inlines: Inline[]): string {
  * document title; headings are then renumbered so the highest level used in the
  * body is level 1 (models usually write `##` sections under a `#` title).
  */
-export function parseDocument(markdown: string): ParsedDocument {
-  const tree = fromMarkdown(cleanMarkdown(markdown), {
+export function parseDocument(markdown: string, source: DocumentSource = 'reply'): ParsedDocument {
+  const tree = fromMarkdown(source === 'draft' ? markdown : cleanMarkdown(markdown), {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   })

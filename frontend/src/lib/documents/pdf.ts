@@ -9,7 +9,7 @@
  * so and points to the Word export.
  */
 import { DOCUMENT_TEMPLATES, type DocumentTemplate } from './templates'
-import { inlinesToText, parseDocument, normalizeResumeDocument, type Align, type Block, type Inline } from './parse'
+import { inlinesToText, parseDocument, normalizeResumeDocument, type Align, type Block, type DocumentSource, type Inline } from './parse'
 
 type JsPdfClass = typeof import('jspdf').jsPDF
 type Pdf = InstanceType<JsPdfClass>
@@ -517,8 +517,8 @@ class PdfWriter {
 }
 
 /** Builds the PDF. Exported so tests and tools can inspect it without a browser. */
-export function buildPdfDocument(JsPdf: JsPdfClass, content: string, fallbackTitle = '', template: DocumentTemplate = 'professional') {
-  const raw = parseDocument(content)
+export function buildPdfDocument(JsPdf: JsPdfClass, content: string, fallbackTitle = '', template: DocumentTemplate = 'professional', source?: DocumentSource) {
+  const raw = parseDocument(content, source)
   const parsed = template === 'resume' ? normalizeResumeDocument(raw) : raw
   const label = parsed.title ?? fallbackTitle
   const doc = new JsPdf({ unit: 'pt', format: 'a4', compress: true })
@@ -529,7 +529,7 @@ export function buildPdfDocument(JsPdf: JsPdfClass, content: string, fallbackTit
   return doc
 }
 
-export async function createPdfBlob(content: string, fallbackTitle = '', template: DocumentTemplate = 'professional'): Promise<Blob> {
+export async function createPdfBlob(content: string, fallbackTitle = '', template: DocumentTemplate = 'professional', source?: DocumentSource): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
-  return buildPdfDocument(jsPDF, content, fallbackTitle, template).output('blob')
+  return buildPdfDocument(jsPDF, content, fallbackTitle, template, source).output('blob')
 }

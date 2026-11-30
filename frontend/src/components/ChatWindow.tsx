@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback, useMemo, useState, lazy, Suspense } from 'react'
 import { FLUX_IMAGE_MODEL } from '@/lib/models'
 import type { DocumentFormat } from '@/lib/download'
-import type { Message, Project, SendMessageOptions, Conversation } from '@/types'
+import type { Message, Project, SendMessageOptions, Conversation, DocumentDraft } from '@/types'
 import { apiClient, type SavedChatMessage } from '@/api/client'
 import { MessageBubble } from './MessageBubble'
 import { preloadMarkdownRenderer } from '@/lib/markdownRenderer'
@@ -46,6 +46,7 @@ interface ChatWindowProps {
   onBranch: (messageId: string) => void
   onRecover: (messageId: string) => Promise<void>
   onRetryDocument: (messageId: string, format: DocumentFormat) => Promise<void>
+  onSaveDocumentDraft: (messageId: string, draft: DocumentDraft) => void
   flushConversation: (chatId: string) => Promise<void>
   loadSharePreview: (chatId: string) => Promise<Conversation>
 }
@@ -74,7 +75,7 @@ export function ChatWindow({
   projects, currentProjectId, onAddToProject, initialMode, onInitialModeConsumed, isTemporary,
   pendingApproval, onApprovalDecision, pendingPlanApproval, onPlanApprovalDecision,
   conversationTitle, messageJump, onMessageJumpComplete,
-  chatId, onJump, onBranch, onRecover, onRetryDocument, flushConversation, loadSharePreview,
+  chatId, onJump, onBranch, onRecover, onRetryDocument, onSaveDocumentDraft, flushConversation, loadSharePreview,
 }: ChatWindowProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -330,7 +331,7 @@ export function ChatWindow({
             </button>
           )}
           {messages.slice(hiddenCount).map((msg) => (
-            <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1}
+            <div key={`${chatId ?? '__temporary__'}/${msg.id}`} id={`message-${msg.id}`} tabIndex={-1}
               className={cn('rounded-lg focus-visible:outline focus-visible:outline-accent', findOpen && msg.id === activeMatch && normalizedQuery && 'ring-2 ring-accent')}>
             <MessageBubble
               message={msg}
@@ -342,6 +343,7 @@ export function ChatWindow({
               onSave={chatId && !isTemporary && !isLoading && !busy ? value => void setSavedMessage(chatId, msg.id, value) : undefined}
               onBranch={!isTemporary && !isLoading ? () => onBranch(msg.id) : undefined}
               onRetryDocument={msg.documentOutput ? onRetryDocument : undefined}
+              onSaveDocumentDraft={msg.documentOutput ? onSaveDocumentDraft : undefined}
               onRecover={!isLoading && msg.model !== FLUX_IMAGE_MODEL && msg.recoveryRequestId && !busy ? () => void recover(msg.id) : undefined}
               onSourceJump={messageId => onJump(chatId ?? '__temporary__', messageId)}
             />

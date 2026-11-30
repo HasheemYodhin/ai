@@ -103,6 +103,7 @@ function ChatApp() {
     regenerate,
     recoverReply,
     retryDocument,
+    saveDocumentDraft,
     pendingApproval,
     respondToApproval,
     pendingPlanApproval,
@@ -491,6 +492,7 @@ function ChatApp() {
             onBranch={branchChat}
             onRecover={recoverReply}
             onRetryDocument={retryDocument}
+            onSaveDocumentDraft={saveDocumentDraft}
             flushConversation={flushConversation}
             loadSharePreview={loadSharePreview}
           />

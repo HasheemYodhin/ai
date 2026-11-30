@@ -24,8 +24,10 @@ const REPLY = [
 
 const SUMMARY = 'A week-one onboarding checklist with responsibilities for new engineers.'
 
-test('logs progress and shows one short summary beside all five document downloads', async ({ page }) => {
+test('exports all five formats and saves and downloads a revised draft in Document Studio', async ({ page }) => {
   let modelPrompt = ''
+  let modelCalls = 0
+  let revision = 0
   let finishDraft!: () => void
   const drafting = new Promise<void>(resolve => { finishDraft = resolve })
   let finishPdfLoad!: () => void
@@ -45,11 +47,17 @@ test('logs progress and shows one short summary beside all five document downloa
     if (url.includes('/v1/chat/completions')) {
       const sse = (text: string) => `data: ${JSON.stringify({ choices: [{ delta: { content: text, reasoning_content: 'Private file draft' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`
       const isTitleRequest = (request.postData() ?? '').includes('chat title')
-      if (!isTitleRequest) modelPrompt = request.postData() ?? ''
+      if (!isTitleRequest) {
+        modelPrompt = request.postData() ?? ''
+        modelCalls++
+      }
       if (!isTitleRequest) await drafting
       return route.fulfill({ contentType: 'text/event-stream', body: sse(isTitleRequest ? 'Checklist' : `Chat summary: ${SUMMARY}\n\n${REPLY}`) })
     }
     if (url.includes('/v1/conversations?')) return route.fulfill({ json: { conversations: [] } })
+    if (request.method() === 'PUT' && url.includes('/v1/conversations/')) {
+      return route.fulfill({ json: { revision: ++revision } })
+    }
     return route.fulfill({ json: [] })
   })
 
@@ -104,6 +112,47 @@ test('logs progress and shows one short summary beside all five document downloa
   expect(markdown).not.toContain('Let me know')
   expect(markdown).not.toContain(SUMMARY)
   expect(markdown.endsWith('\n')).toBe(true)
+
+  await page.getByRole('button', { name: 'Edit draft for onboarding-checklist.pdf' }).click()
+  const studio = page.getByRole('dialog', { name: 'Document Studio' })
+  const draft = studio.getByRole('textbox', { name: 'Draft (Markdown)' })
+  const template = studio.getByLabel('PDF and Word template')
+  await expect(draft).toHaveValue(markdown.trimEnd())
+  await expect(template).toHaveValue('technical')
+  const revised = '# Onboarding Checklist\n\n## Day one\n\n- Set up two-factor authentication.\n\nLet me know when your account is ready.'
+  await draft.fill(revised)
+  await template.selectOption('minimal')
+  await studio.getByRole('button', { name: 'Compare with original' }).click()
+  await expect(studio.getByRole('textbox', { name: 'Original (Markdown)' })).toHaveValue(markdown.trimEnd())
+
+  const savedResponse = page.waitForResponse(response => {
+    const request = response.request()
+    return request.method() === 'PUT'
+      && new URL(request.url()).pathname.startsWith('/v1/conversations/')
+      && request.postDataJSON().messages.some((message: { documentDraft?: { body: string } }) => message.documentDraft?.body === revised)
+  })
+  await studio.getByRole('button', { name: 'Save draft' }).click()
+  expect((await savedResponse).ok()).toBe(true)
+  await expect(studio).toBeHidden()
+  await expect(page.locator('a[download="onboarding-checklist.md"]')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Edit draft for onboarding-checklist.pdf' }).click()
+  await expect(draft).toHaveValue(revised)
+  await expect(template).toHaveValue('minimal')
+  const exportButton = studio.getByRole('button', { name: 'Download revised file' })
+  const [revisedPdf] = await Promise.all([page.waitForEvent('download'), exportButton.click()])
+  expect(revisedPdf.suggestedFilename()).toBe('onboarding-checklist-revised.pdf')
+  await studio.getByLabel('Export format').selectOption('md')
+  await expect(template).toBeDisabled()
+  const [revisedDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    exportButton.click(),
+  ])
+  expect(revisedDownload.suggestedFilename()).toBe('onboarding-checklist-revised.md')
+  const revisedChunks: Buffer[] = []
+  for await (const chunk of await revisedDownload.createReadStream()) revisedChunks.push(Buffer.from(chunk))
+  expect(Buffer.concat(revisedChunks).toString('utf8')).toBe(revised)
+  expect(modelCalls).toBe(1)
 })
 
 for (const explicitMode of [false, true]) {

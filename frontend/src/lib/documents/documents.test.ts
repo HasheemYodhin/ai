@@ -84,6 +84,13 @@ describe('cleaning a reply before it becomes a file', () => {
 })
 
 describe('parsing a reply into a document', () => {
+  it('preserves authored closing text and Markdown hard breaks in an edited draft', () => {
+    const body = '# Letter\n\nFirst line  \nSecond line\n\nLet me know when your account is ready.'
+    const [paragraph, closing] = parseDocument(body, 'draft').blocks
+    expect(paragraph.type === 'paragraph' && paragraph.inlines.some(item => item.br)).toBe(true)
+    expect(closing).toMatchObject({ type: 'paragraph', inlines: [{ text: 'Let me know when your account is ready.' }] })
+  })
+
   it('takes the # line as the title and promotes the headings under it', () => {
     const parsed = parseDocument(SAMPLE)
     expect(parsed.title).toBe('Quarterly report')

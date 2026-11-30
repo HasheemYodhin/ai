@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useLayoutEffect } from 'react'
 import { FLUX_IMAGE_MODEL } from '@/lib/models'
 import { v4 as uuidv4 } from 'uuid'
 import { apiClient, HttpResponseError, TerminalChatError } from '@/api/client'
-import type { Message, AgentStep, ChatSource, SendMessageOptions, DocumentAttachment, DocumentProgress, DocumentRequest, GeneratedFile } from '@/types'
+import type { Message, AgentStep, ChatSource, SendMessageOptions, DocumentAttachment, DocumentDraft, DocumentProgress, DocumentRequest, GeneratedFile } from '@/types'
 import { useSettings } from '@/hooks/useSettings'
 import { useModels } from '@/hooks/useModels'
 import { ocrImages } from '@/lib/ocr'
@@ -159,6 +159,7 @@ interface UseChatReturn {
   regenerate: (id: string, overrides?: { model?: string; effort?: string }) => Promise<void>
   recoverReply: (id: string) => Promise<void>
   retryDocument: (id: string, format: DocumentFormat) => Promise<void>
+  saveDocumentDraft: (id: string, draft: DocumentDraft) => void
   stopGeneration: () => void
   setMessages: (messages: Message[], conversationId?: string) => void
   pendingApproval: PendingApproval | null
@@ -906,6 +907,13 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     }
   }, [updateMessage])
 
+  const saveDocumentDraft = useCallback((id: string, draft: DocumentDraft) => {
+    const conversationId = activeConversationRef.current
+    if (!conversationId || !draft.body.trim()) return
+    const message = conversationMessagesRef.current.get(conversationId)?.find(item => item.id === id)
+    if (message?.documentOutput) updateMessage(id, { documentDraft: draft }, conversationId)
+  }, [updateMessage])
+
   // Regenerates an assistant reply (also serves as retry-on-error), optionally
   // with a different model/effort than the current settings.
   const regenerate = useCallback(async (id: string, overrides?: { model?: string; effort?: string }) => {
@@ -943,6 +951,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     regenerate,
     recoverReply,
     retryDocument,
+    saveDocumentDraft,
     stopGeneration,
     setMessages,
     pendingApproval,

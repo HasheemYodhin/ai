@@ -1,4 +1,5 @@
 import type { DocumentTemplate } from './documents/templates'
+import type { DocumentSource } from './documents/parse'
 
 /**
  * Export helpers for chat content.
@@ -140,8 +141,8 @@ export async function downloadPdf(content: string, baseName: string) {
 }
 
 /** A laid out PDF: title, headings, lists, tables, code and page numbers (see documents/pdf.ts). */
-export async function createPdfBlob(content: string, fallbackTitle = '', template?: DocumentTemplate): Promise<Blob> {
-  return (await import('./documents/pdf')).createPdfBlob(content, fallbackTitle, template)
+export async function createPdfBlob(content: string, fallbackTitle = '', template?: DocumentTemplate, source?: DocumentSource): Promise<Blob> {
+  return (await import('./documents/pdf')).createPdfBlob(content, fallbackTitle, template, source)
 }
 
 export async function downloadDocx(content: string, baseName: string) {
@@ -150,8 +151,8 @@ export async function downloadDocx(content: string, baseName: string) {
 }
 
 /** A styled Word document: Title, Heading styles, real lists and tables, page numbers (see documents/docx.ts). */
-export async function createDocxBlob(content: string, fallbackTitle = '', template?: DocumentTemplate): Promise<Blob> {
-  return (await import('./documents/docx')).createDocxBlob(content, fallbackTitle, template)
+export async function createDocxBlob(content: string, fallbackTitle = '', template?: DocumentTemplate, source?: DocumentSource): Promise<Blob> {
+  return (await import('./documents/docx')).createDocxBlob(content, fallbackTitle, template, source)
 }
 
 /**
@@ -279,20 +280,38 @@ export async function createPptxBlob(content: string, baseName: string): Promise
   return new Blob([new Uint8Array(result).buffer], { type: DOCUMENT_MIME_TYPES.pptx })
 }
 
+async function createDocumentBlob(
+  content: string,
+  baseName: string,
+  format: DocumentFormat,
+  template?: DocumentTemplate,
+  source: DocumentSource = 'reply',
+) {
+  const creators: Record<DocumentFormat, () => Promise<Blob>> = {
+    pdf: () => createPdfBlob(content, baseName, template, source),
+    docx: () => createDocxBlob(content, baseName, template, source),
+    md: async () => {
+      const markdown = source === 'draft' ? content : (await import('./documents/parse')).toMarkdownFile(content)
+      return new Blob([markdown], { type: DOCUMENT_MIME_TYPES.md })
+    },
+    xlsx: () => createXlsxBlob(content),
+    pptx: () => createPptxBlob(content, baseName),
+  }
+  return creators[format]()
+}
+
+export async function downloadDocument(content: string, baseName: string, format: DocumentFormat, template: DocumentTemplate) {
+  const blob = await createDocumentBlob(content, baseName, format, template, 'draft')
+  triggerDownload(safeFileName(baseName, format), blob)
+}
+
 export async function createGeneratedDocument(
   content: string,
   baseName: string,
   format: DocumentFormat,
   template?: DocumentTemplate,
 ) {
-  const creators: Record<DocumentFormat, () => Promise<Blob>> = {
-    pdf: () => createPdfBlob(content, baseName, template),
-    docx: () => createDocxBlob(content, baseName, template),
-    md: async () => new Blob([(await import('./documents/parse')).toMarkdownFile(content)], { type: DOCUMENT_MIME_TYPES.md }),
-    xlsx: () => createXlsxBlob(content),
-    pptx: () => createPptxBlob(content, baseName),
-  }
-  const blob = await creators[format]()
+  const blob = await createDocumentBlob(content, baseName, format, template)
   return {
     name: safeFileName(baseName, format),
     size: blob.size,

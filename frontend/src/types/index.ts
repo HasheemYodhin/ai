@@ -6,6 +6,11 @@ export interface DocumentRequest {
   template: DocumentTemplate
 }
 
+export interface DocumentDraft {
+  body: string
+  template: DocumentTemplate
+}
+
 export interface SendMessageOptions {
   systemPromptOverride?: string
   viaVoice?: boolean
@@ -57,6 +62,8 @@ export interface Message {
   documentBaseName?: string
   /** Generated document body kept for follow-up requests. */
   documentOutput?: string
+  /** Editable revision saved from Document Studio. */
+  documentDraft?: DocumentDraft
   /** Brief text shown beside a generated file. */
   documentSummary?: string
   /** Images the model generated in response to this message (data URLs). */

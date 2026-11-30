@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useMemo, useState, useRef, useEffect, useCallback, type KeyboardEvent } from 'react'
 import { modelDisplayName } from '@/lib/models'
-import type { DocumentProgress, DocumentRequest, Message } from '@/types'
+import type { DocumentDraft, DocumentProgress, DocumentRequest, Message } from '@/types'
 import { cn } from '@/lib/utils'
 import { AlertCircle, Bookmark, GitBranch, ChevronRight, X, Copy, Check, Pencil, Loader2, ImageDown, Volume2, VolumeX, FileText, FileSpreadsheet, Presentation, Download } from 'lucide-react'
 import { speak } from '@/lib/tts'
@@ -8,11 +8,13 @@ import { useSettings } from '@/hooks/useSettings'
 import { useSmoothText } from '@/hooks/useSmoothText'
 import { loadMarkdownRenderer } from '@/lib/markdownRenderer'
 import { DOCUMENT_FORMAT_LABELS, type DocumentFormat } from '@/lib/download'
+import { normalizeDocumentTemplate } from '@/lib/documents/templates'
 import { RegenerateMenu } from './RegenerateMenu'
 import { DownloadMenu } from './DownloadMenu'
 import logo from '../icon.svg'
 
 const MarkdownRenderer = lazy(loadMarkdownRenderer)
+const DocumentStudio = lazy(() => import('./DocumentStudio').then(module => ({ default: module.DocumentStudio })))
 
 interface MessageBubbleProps {
   message: Message
@@ -25,6 +27,7 @@ interface MessageBubbleProps {
   onBranch?: () => void
   onRecover?: () => void
   onRetryDocument?: (messageId: string, format: DocumentFormat) => Promise<void>
+  onSaveDocumentDraft?: (messageId: string, draft: DocumentDraft) => void
   onSourceJump?: (messageId: string) => void
 }
 
@@ -101,7 +104,7 @@ function DocumentProgressLog({ request, progress, isStreaming, onRetry }: {
   )
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, isStreaming, onRevealChange, onEdit, onRegenerate, saved, onSave, onBranch, onRecover, onRetryDocument, onSourceJump }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ message, isStreaming, onRevealChange, onEdit, onRegenerate, saved, onSave, onBranch, onRecover, onRetryDocument, onSaveDocumentDraft, onSourceJump }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isError = message.error
   const hasFiles = Boolean(message.generatedFiles?.length)
@@ -110,6 +113,7 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
   const [copyError, setCopyError] = useState<string | null>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [stepsOpen, setStepsOpen] = useState(false)
+  const [studioFileName, setStudioFileName] = useState<string | null>(null)
   const { text: shownContent, revealing } = useSmoothText(hasFiles ? '' : message.content, !!isStreaming && !isUser)
   const writing = !!isStreaming || revealing
   useEffect(() => {
@@ -503,33 +507,37 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                 {message.documentSummary && (
                   <p className="text-sm leading-relaxed text-text-secondary dark:text-text-dark-secondary">{message.documentSummary}</p>
                 )}
+                {!hasFiles && !isStreaming && message.documentOutput && onSaveDocumentDraft && (
+                  <button type="button" className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-xs text-accent dark:border-border-dark" onClick={() => setStudioFileName('')}>
+                    <Pencil size={13} /> Edit draft
+                  </button>
+                )}
                 {message.generatedFiles && message.generatedFiles.length > 0 && (
-                  <>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      {message.generatedFiles.map((file, index) => {
-                        const extension = file.name.split('.').pop()?.toUpperCase() || 'FILE'
-                        const isPdf = file.type === 'application/pdf'
-                        const isExcel = file.type.includes('spreadsheet')
-                        const isPowerPoint = file.type.includes('presentation')
-                        const Icon = isExcel
-                          ? FileSpreadsheet
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {message.generatedFiles.map((file, index) => {
+                      const extension = file.name.split('.').pop()?.toUpperCase() || 'FILE'
+                      const isPdf = file.type === 'application/pdf'
+                      const isExcel = file.type.includes('spreadsheet')
+                      const isPowerPoint = file.type.includes('presentation')
+                      const Icon = isExcel
+                        ? FileSpreadsheet
+                        : isPowerPoint
+                          ? Presentation
+                          : FileText
+                      const accentClass = isPdf
+                        ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                        : isExcel
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                           : isPowerPoint
-                            ? Presentation
-                            : FileText
-                        const accentClass = isPdf
-                          ? 'bg-red-500/10 text-red-600 dark:text-red-400'
-                          : isExcel
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : isPowerPoint
-                              ? 'bg-orange-500/10 text-orange-600 dark:text-orange-400'
-                              : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                            ? 'bg-orange-500/10 text-orange-600 dark:text-orange-400'
+                            : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
 
-                        return (
+                      return (
+                        <div key={`${file.name}-${index}`} className="flex min-w-0 flex-col rounded-xl border border-border bg-surface-secondary dark:border-border-dark dark:bg-surface-dark-tertiary">
                           <a
-                            key={`${file.name}-${index}`}
                             href={file.dataUrl}
                             download={file.name}
-                            className="group/file flex min-w-0 items-center gap-3 rounded-xl border border-border bg-surface-secondary p-3 transition-colors hover:border-accent/40 hover:bg-surface-tertiary dark:border-border-dark dark:bg-surface-dark-tertiary dark:hover:bg-surface-dark-secondary"
+                            className="group/file flex min-w-0 items-center gap-3 rounded-xl p-3 transition-colors hover:bg-surface-tertiary dark:hover:bg-surface-dark-secondary"
                             title={`Download ${file.name}`}
                           >
                             <div className={cn('flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl', accentClass)}>
@@ -545,10 +553,30 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                             </div>
                             <Download className="h-4 w-4 flex-shrink-0 text-text-tertiary transition-colors group-hover/file:text-accent" />
                           </a>
-                        )
-                      })}
-                    </div>
-                  </>
+                          {!isStreaming && message.documentOutput && onSaveDocumentDraft && (
+                            <div className="border-t border-border px-2 py-1 dark:border-border-dark">
+                              <button type="button" aria-label={`Edit draft for ${file.name}`} onClick={() => setStudioFileName(file.name)}
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-accent hover:bg-surface-tertiary dark:hover:bg-surface-dark-secondary">
+                                <Pencil size={13} /> Edit draft
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+                {studioFileName !== null && message.documentOutput && onSaveDocumentDraft && (
+                  <Suspense fallback={<p role="status" className="mt-2 text-xs">Opening Document Studio…</p>}>
+                    <DocumentStudio
+                      original={message.documentOutput}
+                      initialDraft={message.documentDraft ?? { body: message.documentOutput, template: normalizeDocumentTemplate(message.documentRequest?.template) }}
+                      baseName={`${(message.documentBaseName || studioFileName.replace(/\.[^.]+$/, '') || 'dabba-document').slice(0, 48)}-revised`}
+                      preferredFormat={studioFileName.split('.').pop() || message.documentRequest?.formats[0]}
+                      onSave={draft => onSaveDocumentDraft(message.id, draft)}
+                      onClose={() => setStudioFileName(null)}
+                    />
+                  </Suspense>
                 )}
               </div>
             )}

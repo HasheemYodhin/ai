@@ -5,7 +5,7 @@
  * code blocks, and "Page X of Y" in the footer.
  */
 import { DOCUMENT_TEMPLATES, type DocumentTemplate } from './templates'
-import { inlinesToText, parseDocument, normalizeResumeDocument, type Block, type Inline, type ParsedDocument } from './parse'
+import { inlinesToText, parseDocument, normalizeResumeDocument, type Block, type DocumentSource, type Inline, type ParsedDocument } from './parse'
 
 type Docx = typeof import('docx')
 type Child = import('docx').Paragraph | import('docx').Table
@@ -306,7 +306,7 @@ export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTi
   })
 }
 
-export async function createDocxBlob(content: string, fallbackTitle = '', template: DocumentTemplate = 'professional'): Promise<Blob> {
+export async function createDocxBlob(content: string, fallbackTitle = '', template: DocumentTemplate = 'professional', source?: DocumentSource): Promise<Blob> {
   const docx = await import('docx')
-  return docx.Packer.toBlob(buildDocxDocument(docx, parseDocument(content), fallbackTitle, template))
+  return docx.Packer.toBlob(buildDocxDocument(docx, parseDocument(content, source), fallbackTitle, template))
 }
