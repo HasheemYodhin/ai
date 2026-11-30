@@ -29,7 +29,7 @@ import { TaskCenterPage } from '@/components/TaskCenterPage'
 import { AdminOnlyNotice } from '@/components/AdminOnlyNotice'
 import { ADMIN_ONLY_VIEWS, ADMIN_VIEW_LABELS } from '@/lib/adminViews'
 import type { ActiveMode } from '@/components/PlusMenu'
-import type { ExtractedDocument, DocumentAttachment, Message } from '@/types'
+import type { SendMessageOptions, Message } from '@/types'
 import { RESEARCH_MODE } from '@/lib/agentModes'
 import { cn } from '@/lib/utils'
 import { apiClient } from '@/api/client'
@@ -102,6 +102,7 @@ function ChatApp() {
     editMessage,
     regenerate,
     recoverReply,
+    retryDocument,
     pendingApproval,
     respondToApproval,
     pendingPlanApproval,
@@ -174,11 +175,11 @@ function ChatApp() {
   const currentProjectId = getConversation(currentId)?.projectId ?? null
   const currentProject = projects.find(p => p.id === currentProjectId) ?? null
 
-  const handleSend = useCallback((content: string, images?: string[], opts?: { systemPromptOverride?: string; viaVoice?: boolean; documents?: ExtractedDocument[]; attachments?: DocumentAttachment[] }) => {
+  const handleSend = useCallback((content: string, images?: string[], opts?: SendMessageOptions) => {
     const conversationId = ensureConversation()
     if (!conversationId) return
     const systemPromptOverride = opts?.systemPromptOverride ?? currentProject?.instructions
-    sendMessage(content, images, { conversationId, systemPromptOverride, viaVoice: opts?.viaVoice, documents: opts?.documents, attachments: opts?.attachments })
+    sendMessage(content, images, { ...opts, conversationId, systemPromptOverride })
   }, [ensureConversation, sendMessage, currentProject])
 
   const handleRunAgentMode = useCallback((content: string, opts: { label: string; effort?: string; hint?: string; allowedTools?: string[]; viaVoice?: boolean; planMode?: boolean }) => {
@@ -489,6 +490,7 @@ function ChatApp() {
             onJump={jumpToMessage}
             onBranch={branchChat}
             onRecover={recoverReply}
+            onRetryDocument={retryDocument}
             flushConversation={flushConversation}
             loadSharePreview={loadSharePreview}
           />

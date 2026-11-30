@@ -105,3 +105,105 @@ test('logs progress and shows one short summary beside all five document downloa
   expect(markdown).not.toContain(SUMMARY)
   expect(markdown.endsWith('\n')).toBe(true)
 })
+
+for (const explicitMode of [false, true]) {
+  test(explicitMode ? 'retries only the format selected in résumé mode' : 'creates ATS résumé downloads from a résumé request without a format', async ({ page }, testInfo) => {
+    const resume = [
+      '# Mira Rao', '',
+      'mira.rao@example.com | +91 00000 00000 | [LinkedIn](https://linkedin.com/in/example-mira)', '',
+      'Bengaluru, India', '',
+      '## Professional Summary', '',
+      'Data analyst who builds reliable reporting, automates data checks, and documents metrics for support and product teams.', '',
+      '## Skills', '',
+      '**Languages and tools** | SQL, Python, Excel, Power BI', '',
+      '**Analysis** | Data validation, dashboard design, stakeholder reporting', '',
+      '## Professional Experience', '',
+      '### Data Analyst', '',
+      'Example Analytics | Bengaluru', '',
+      'Feb 2023 - Present', '',
+      '- Automated three monthly reporting workflows with SQL and Python.',
+      '- Built a Power BI dashboard for support and product teams.',
+      '- Introduced completeness checks for recurring extracts and wrote a handover guide.', '',
+      '### Reporting Associate', '',
+      'Example Retail | Mysuru', '',
+      'Jul 2021 - Jan 2023', '',
+      '- Reconciled weekly inventory and sales reports across five stores.',
+      '- Documented common reporting discrepancies so store managers could investigate them.', '',
+      '## Education', '',
+      'B.Sc. Statistics | Example University | 2021', '',
+      '## Projects', '',
+      '[Public transport analysis](https://example.com/transport) | Built a dashboard from open transport data and documented the cleaning steps.',
+    ].join('\n')
+    let modelPrompt = ''
+    let modelCalls = 0
+    if (explicitMode) {
+      // Fail the first build after the module has loaded. A retry runs the real Word exporter.
+      await page.route('**/src/lib/documents/docx.ts*', async route => {
+        const response = await route.fetch()
+        const module = (await response.text()).replace(
+          'export async function createDocxBlob(',
+          'async function buildTestDocxBlob(',
+        )
+        return route.fulfill({ response, body: `${module}
+let failOnce = true;
+export async function createDocxBlob(...args) {
+  if (failOnce) {
+    failOnce = false;
+    throw new Error('Transient Word export failure');
+  }
+  return buildTestDocxBlob(...args);
+}` })
+      })
+    }
+    await page.addInitScript(() => localStorage.setItem('dabba-session-token', 'test-session'))
+    await page.route('**/v1/**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith('/identity/me')) {
+        return route.fulfill({ json: { id: 'u1', name: 'Test User', email: 'user@example.com', role: 'admin' } })
+      }
+      if (path.endsWith('/skills/match')) return route.fulfill({ json: { skill: null } })
+      if (path.endsWith('/skills')) return route.fulfill({ json: { skills: [] } })
+      if (path === '/v1/chat/completions') {
+        const payload = route.request().postData() ?? ''
+        if (payload.includes('chat title')) return route.fulfill({ contentType: 'text/event-stream', body: 'data: [DONE]\n\n' })
+        modelPrompt = payload
+        modelCalls++
+        const reply = 'Chat summary: A résumé for a data analyst.\n\n' + resume
+        const frame = JSON.stringify({ choices: [{ delta: { content: reply }, finish_reason: 'stop' }] })
+        return route.fulfill({ contentType: 'text/event-stream', body: `data: ${frame}\n\ndata: [DONE]\n\n` })
+      }
+      if (path === '/v1/conversations') return route.fulfill({ json: { conversations: [] } })
+      return route.fulfill({ json: [] })
+    })
+
+    await page.goto('/')
+    if (explicitMode) {
+      await page.getByRole('button', { name: 'Add photos, files, and more' }).click()
+      await page.getByRole('button', { name: 'Create résumé' }).click()
+      const formats = page.getByRole('group', { name: 'Résumé formats' })
+      await expect(formats.getByRole('checkbox', { name: 'Word' })).toBeChecked()
+      await formats.getByRole('checkbox', { name: 'PDF' }).uncheck()
+    }
+    const box = page.getByPlaceholder(explicitMode ? 'Describe your experience or attach your résumé…' : 'Ask anything…')
+    await box.fill(explicitMode ? 'Data analyst with SQL and Power BI experience' : 'Please create my résumé for a data analyst role')
+    await box.press('Enter')
+    const progress = page.getByRole('status', { name: 'File preparation' })
+    if (explicitMode) {
+      await expect(progress).toHaveText('Files could not be created')
+      await expect(page.locator('a[download]')).toHaveCount(0)
+      await page.getByRole('button', { name: 'Retry Word' }).click()
+    }
+    await expect(progress).toHaveText('Files ready', { timeout: 60_000 })
+    expect(modelCalls).toBe(1)
+    expect(modelPrompt).toContain('Document template: ATS Resume')
+    await expect(page.getByText('A résumé for a data analyst.', { exact: true })).toBeVisible()
+    if (explicitMode) await expect(page.locator('a[download]')).toHaveCount(1)
+    for (const extension of explicitMode ? ['docx'] : ['pdf', 'docx']) {
+      const name = `mira-rao.${extension}`
+      const link = page.locator(`a[download="${name}"]`)
+      await expect(link).toBeVisible()
+      const [download] = await Promise.all([page.waitForEvent('download'), link.click()])
+      await download.saveAs(testInfo.outputPath(name))
+    }
+  })
+}

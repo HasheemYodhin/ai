@@ -7,7 +7,7 @@ import { speak } from '@/lib/tts'
 import { useSettings } from '@/hooks/useSettings'
 import { useSmoothText } from '@/hooks/useSmoothText'
 import { loadMarkdownRenderer } from '@/lib/markdownRenderer'
-import { DOCUMENT_FORMAT_LABELS } from '@/lib/download'
+import { DOCUMENT_FORMAT_LABELS, type DocumentFormat } from '@/lib/download'
 import { RegenerateMenu } from './RegenerateMenu'
 import { DownloadMenu } from './DownloadMenu'
 import logo from '../icon.svg'
@@ -24,6 +24,7 @@ interface MessageBubbleProps {
   onSave?: (value: boolean) => void
   onBranch?: () => void
   onRecover?: () => void
+  onRetryDocument?: (messageId: string, format: DocumentFormat) => Promise<void>
   onSourceJump?: (messageId: string) => void
 }
 
@@ -35,37 +36,63 @@ function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function DocumentProgressLog({ request, progress, isStreaming }: {
+function DocumentProgressLog({ request, progress, isStreaming, onRetry }: {
   request: DocumentRequest
   progress: DocumentProgress
   isStreaming: boolean
+  onRetry?: (format: DocumentFormat) => Promise<void>
 }) {
+  const [retries, setRetries] = useState<Partial<Record<DocumentFormat, 'building' | 'failed'>>>({})
   const active = isStreaming && (progress.stage === 'drafting' || progress.stage === 'building')
   const current = request.formats.find(format => progress.formats[format] === 'building')
   const failed = request.formats.some(format => progress.formats[format] === 'failed')
+  const ready = request.formats.some(format => progress.formats[format] === 'ready')
+  const retrying = request.formats.find(format => retries[format] === 'building')
   const heading = progress.stage === 'finished'
-    ? failed ? 'Some files could not be created' : 'Files ready'
+    ? retrying ? `Building ${DOCUMENT_FORMAT_LABELS[retrying]}…`
+      : failed ? ready ? 'Some files could not be created' : 'Files could not be created' : 'Files ready'
     : progress.stage === 'failed' ? 'File preparation failed'
       : progress.stage === 'stopped' ? 'File preparation stopped'
         : !active ? 'File preparation interrupted'
           : progress.stage === 'drafting' ? 'Drafting document content…'
             : current ? `Building ${DOCUMENT_FORMAT_LABELS[current]}…` : 'Preparing downloads…'
 
+  async function retry(format: DocumentFormat) {
+    if (!onRetry) return
+    setRetries(previous => ({ ...previous, [format]: 'building' }))
+    try {
+      await onRetry(format)
+      setRetries(previous => ({ ...previous, [format]: undefined }))
+    } catch {
+      setRetries(previous => ({ ...previous, [format]: 'failed' }))
+    }
+  }
+
   return (
-    <details open={active} className="mb-3 w-full max-w-sm rounded-lg border border-border px-3 py-2 text-sm dark:border-border-dark">
+    <details open={active || failed} className="mb-3 w-full max-w-sm rounded-lg border border-border px-3 py-2 text-sm dark:border-border-dark">
       <summary className="cursor-pointer font-medium">
         <span role="status" aria-label="File preparation">{heading}</span>
       </summary>
       <ul aria-label="File preparation log" className="mt-2 space-y-1 border-t border-border pt-2 text-xs dark:border-border-dark">
         {request.formats.map(format => {
           const status = progress.formats[format]
-          const label = status === 'ready' ? 'Ready' : status === 'failed' ? 'Failed'
+          const retryStatus = retries[format]
+          const canRetry = progress.stage === 'finished' && status === 'failed' && onRetry
+          const label = status === 'ready' ? 'Ready' : status === 'failed'
+            ? retryStatus === 'building' ? 'Building…' : retryStatus === 'failed' ? 'Retry failed' : 'Failed'
             : active ? status === 'building' ? 'Building…' : 'Queued'
               : status === 'building' ? 'Interrupted' : 'Skipped'
           return (
-            <li key={format} className="flex justify-between gap-2">
+            <li key={format} className="flex items-center justify-between gap-2">
               <span>{DOCUMENT_FORMAT_LABELS[format]}</span>
-              <span className={status === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-text-secondary dark:text-text-dark-secondary'}>{label}</span>
+              <div className="flex items-center gap-2">
+                <span className={status === 'failed' && retryStatus !== 'building' ? 'text-red-600 dark:text-red-400' : 'text-text-secondary dark:text-text-dark-secondary'}>{label}</span>
+                {canRetry && (
+                  <button type="button" disabled={retryStatus === 'building'} onClick={() => void retry(format)} className="rounded border border-border px-2 py-1 text-accent disabled:opacity-50 dark:border-border-dark">
+                    Retry {DOCUMENT_FORMAT_LABELS[format]}
+                  </button>
+                )}
+              </div>
             </li>
           )
         })}
@@ -74,7 +101,7 @@ function DocumentProgressLog({ request, progress, isStreaming }: {
   )
 }
 
-export const MessageBubble = memo(function MessageBubble({ message, isStreaming, onRevealChange, onEdit, onRegenerate, saved, onSave, onBranch, onRecover, onSourceJump }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ message, isStreaming, onRevealChange, onEdit, onRegenerate, saved, onSave, onBranch, onRecover, onRetryDocument, onSourceJump }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isError = message.error
   const hasFiles = Boolean(message.generatedFiles?.length)
@@ -442,7 +469,12 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                 )}
 
                 {message.documentRequest && message.documentProgress && (
-                  <DocumentProgressLog request={message.documentRequest} progress={message.documentProgress} isStreaming={Boolean(isStreaming)} />
+                  <DocumentProgressLog
+                    request={message.documentRequest}
+                    progress={message.documentProgress}
+                    isStreaming={Boolean(isStreaming)}
+                    onRetry={onRetryDocument && (format => onRetryDocument(message.id, format))}
+                  />
                 )}
 
                 {shownContent ? (
@@ -468,11 +500,11 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                   </p>
                 ) : null}
 
+                {message.documentSummary && (
+                  <p className="text-sm leading-relaxed text-text-secondary dark:text-text-dark-secondary">{message.documentSummary}</p>
+                )}
                 {message.generatedFiles && message.generatedFiles.length > 0 && (
                   <>
-                    {message.documentSummary && (
-                      <p className="text-sm leading-relaxed text-text-secondary dark:text-text-dark-secondary">{message.documentSummary}</p>
-                    )}
                     <div className="mt-3 grid gap-2 sm:grid-cols-2">
                       {message.generatedFiles.map((file, index) => {
                         const extension = file.name.split('.').pop()?.toUpperCase() || 'FILE'

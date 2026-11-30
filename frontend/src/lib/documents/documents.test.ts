@@ -185,3 +185,47 @@ it('applies the requested template to PDF and Word and sends its outline to the 
   expect(technicalStyles).toContain('w:color="0F766E"')
   expect(minimalStyles).not.toContain('<w:pBdr>')
 })
+
+it('uses the ATS résumé template for résumés and honors explicit template choices', async () => {
+  expect(templateForPrompt('Create a résumé for a data analyst', 'professional')).toBe('resume')
+  expect(templateForPrompt('Export my CV using the Minimal template', 'technical')).toBe('minimal')
+  expect(templateForPrompt('Export a PDF, template: ATS résumé', 'technical')).toBe('resume')
+  expect(templateForPrompt('Create a PDF of resume writing tips', 'professional')).toBe('professional')
+  expect(documentTemplateInstruction('resume')).toContain('Use only facts and metrics provided by the candidate')
+
+  const resume = '# Mira Rao\n\n## Professional Experience\n\n- Automated monthly reporting.\n\n## Contact Details\n\nmira@example.com | +91 98765 43210 | Bengaluru | [LinkedIn](https://www.linkedin.com/in/mira-rao)\n\nCore Competencies:\n\n| Tool | Use |\n| --- | --- |\n| SQL | Reporting |\n\n## Projects\n\n- [Dashboard demo](https://example.com/demo) and github.com/example/dashboard.'
+  class InspectablePdf extends jsPDF {
+    constructor() { super({ unit: 'pt', format: 'a4', compress: false }) }
+  }
+  const pdf = buildPdfDocument(InspectablePdf, resume, '', 'resume')
+  expect(pdf.getNumberOfPages()).toBe(1)
+  const pdfText = pdf.output()
+  expect(pdfText).toContain(' 18 Tf')
+  expect(pdfText).not.toContain('Page 1 of 1')
+  expect(pdfText).toContain('(WORK EXPERIENCE) Tj')
+  expect(pdfText).toContain('(mira@example.com) Tj')
+  const targets = [
+    'mailto:mira@example.com',
+    'tel:+919876543210',
+    'https://www.linkedin.com/in/mira-rao',
+    'https://example.com/demo',
+    'https://github.com/example/dashboard',
+  ]
+  for (const target of targets) expect(pdfText).toContain(`/URI (${target})`)
+  expect(pdfText).toContain('github.com/example/dashboard.')
+
+  const buffer = await docx.Packer.toBuffer(buildDocxDocument(docx, parseDocument(resume), '', 'resume'))
+  const zip = await JSZip.loadAsync(buffer)
+  const body = await zip.file('word/document.xml')!.async('string')
+  const relationships = await zip.file('word/_rels/document.xml.rels')!.async('string')
+  for (const target of targets) expect(relationships).toContain(`Target="${target}"`)
+  expect(body).toContain('>mira@example.com</w:t></w:r></w:hyperlink></w:p><w:p>')
+  expect(body).toContain('https://www.linkedin.com/in/mira-rao')
+  expect(body).toContain('WORK EXPERIENCE')
+  expect(body.indexOf('mira@example.com')).toBeLessThan(body.indexOf('SKILLS'))
+  expect(body.indexOf('SKILLS')).toBeLessThan(body.indexOf('WORK EXPERIENCE'))
+  expect(body.replace(/<[^>]+>/g, '')).toContain('SQL | Reporting')
+  expect(body).toContain('<w:numPr>')
+  expect(body).not.toContain('<w:tbl>')
+  expect(body).not.toContain('<w:footerReference')
+})

@@ -6,6 +6,14 @@ export interface DocumentRequest {
   template: DocumentTemplate
 }
 
+export interface SendMessageOptions {
+  systemPromptOverride?: string
+  viaVoice?: boolean
+  documents?: ExtractedDocument[]
+  attachments?: DocumentAttachment[]
+  documentRequest?: DocumentRequest
+}
+
 export interface DocumentProgress {
   stage: 'drafting' | 'building' | 'finished' | 'failed' | 'stopped'
   formats: Partial<Record<DocumentFormat, 'building' | 'ready' | 'failed'>>
@@ -43,8 +51,10 @@ export interface Message {
   documentAttachments?: DocumentAttachment[]
   /** Real binary documents generated from an assistant reply. */
   generatedFiles?: GeneratedFile[]
+  requestedDocument?: DocumentRequest
   documentRequest?: DocumentRequest
   documentProgress?: DocumentProgress
+  documentBaseName?: string
   /** Generated document body kept for follow-up requests. */
   documentOutput?: string
   /** Brief text shown beside a generated file. */

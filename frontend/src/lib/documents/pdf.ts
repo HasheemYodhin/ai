@@ -9,7 +9,7 @@
  * so and points to the Word export.
  */
 import { DOCUMENT_TEMPLATES, type DocumentTemplate } from './templates'
-import { inlinesToText, parseDocument, type Align, type Block, type Inline } from './parse'
+import { inlinesToText, parseDocument, normalizeResumeDocument, type Align, type Block, type Inline } from './parse'
 
 type JsPdfClass = typeof import('jspdf').jsPDF
 type Pdf = InstanceType<JsPdfClass>
@@ -85,8 +85,14 @@ const HEADINGS = {
   4: { size: 11.5, before: 12, after: 3 },
 } as const
 
+const RESUME_HEADINGS = {
+  1: { size: 12, before: 12, after: 5 },
+  2: { size: 11, before: 7, after: 3 },
+  3: { size: 11, before: 7, after: 3 },
+  4: { size: 11, before: 7, after: 3 },
+} as const
+
 const BODY_SIZE = 11
-const LINE_RATIO = 1.45
 
 const letter = (index: number) => String.fromCharCode(97 + (index % 26))
 
@@ -97,10 +103,12 @@ class PdfWriter {
   private readonly widths = new Map<string, number>()
 
   private readonly colors: typeof COLORS
+  private readonly lineRatio: number
 
   constructor(private readonly doc: Pdf, private readonly template: DocumentTemplate) {
     const { heading, accent, tableHeader } = DOCUMENT_TEMPLATES[template]
-    this.colors = { ...COLORS, heading: `#${heading}`, accent: `#${accent}`, tableHeader: `#${tableHeader}` }
+    this.lineRatio = template === 'resume' ? 1.15 : 1.45
+    this.colors = { ...COLORS, ...(template === 'resume' ? { ink: '#111111', muted: '#111111', link: '#111111' } : {}), heading: `#${heading}`, accent: `#${accent}`, tableHeader: `#${tableHeader}` }
   }
 
   // ── measuring and drawing text ──
@@ -139,7 +147,7 @@ class PdfWriter {
       const { text, lostLetters } = toPdfText(item.text)
       this.lostLetters += lostLetters
       const style = this.styleFor(item, base)
-      const code = !!item.code
+      const code = !!item.code && this.template !== 'resume'
       const fontSize = code ? size * 0.92 : size
 
       for (const token of text.match(/\s+|\S+/g) ?? []) {
@@ -174,6 +182,33 @@ class PdfWriter {
     let cursor = x
     if (align === 'right') cursor = x + width - line.width
     else if (align === 'center') cursor = x + (width - line.width) / 2
+
+    if (this.template === 'resume') {
+      this.font(line.words.every(word => word.style === 'bold') ? 'bold' : 'normal', size)
+      doc.setTextColor(color)
+      let text = ''
+      const links: { url: string; start: number; end: number }[] = []
+      for (const word of line.words) {
+        if (word.gap) text += ' '
+        const start = text.length
+        text += word.text
+        if (!word.link || !/^(?:https?:\/\/|mailto:|tel:)/i.test(word.link)) continue
+        const previous = links[links.length - 1]
+        if (previous?.url === word.link && previous.end === start - (word.gap ? 1 : 0)) previous.end = text.length
+        else links.push({ url: word.link, start, end: text.length })
+      }
+      if (!text) return
+      doc.text(text, cursor, baseline)
+      doc.setDrawColor(this.colors.link)
+      doc.setLineWidth(0.5)
+      for (const link of links) {
+        const start = doc.getTextWidth(text.slice(0, link.start))
+        const end = doc.getTextWidth(text.slice(0, link.end))
+        doc.line(cursor + start, baseline + 1.6, cursor + end, baseline + 1.6)
+        doc.link(cursor + start, baseline - size, end - start, size + 3, { url: link.url })
+      }
+      return
+    }
 
     for (const word of line.words) {
       cursor += word.gap
@@ -218,7 +253,7 @@ class PdfWriter {
   // ── blocks ──
 
   private paragraph(inlines: Inline[], x: number, width: number, size = BODY_SIZE, color = this.colors.ink, base: TextStyle = {}) {
-    const lineHeight = size * LINE_RATIO
+    const lineHeight = size * this.lineRatio
     const style = this.quoteDepth ? { ...base, italic: true } : base
     for (const line of this.layout(inlines, width, size, style)) {
       this.ensure(lineHeight)
@@ -236,6 +271,7 @@ class PdfWriter {
       this.drawLine(line, MARGIN.left, this.y, height, titleSize, CONTENT_WIDTH, this.colors.heading)
       this.y += height
     }
+    if (this.template === 'resume') { this.y += 6; return }
     if (this.template === 'minimal') { this.y += 18; return }
     this.y += 4
     this.doc.setDrawColor(this.colors.accent)
@@ -245,18 +281,18 @@ class PdfWriter {
   }
 
   private heading(block: Extract<Block, { type: 'heading' }>, x: number, width: number) {
-    const spec = HEADINGS[block.level]
+    const spec = (this.template === 'resume' ? RESUME_HEADINGS : HEADINGS)[block.level]
     const lineHeight = spec.size * 1.3
     const lines = this.layout(block.inlines, width, spec.size, { bold: true })
     const before = this.atPageTop ? 0 : spec.before
     // Keep the heading with the text after it: it needs room for itself and two lines of body.
-    this.ensure(before + lines.length * lineHeight + spec.after + BODY_SIZE * LINE_RATIO * 2)
+    this.ensure(before + lines.length * lineHeight + spec.after + BODY_SIZE * this.lineRatio * 2)
     this.y += this.atPageTop ? 0 : before
     for (const line of lines) {
       this.drawLine(line, x, this.y, lineHeight, spec.size, width, this.colors.heading)
       this.y += lineHeight
     }
-    if (block.level === 1) {
+    if (block.level === 1 && this.template !== 'resume') {
       this.doc.setDrawColor(this.colors.rule)
       this.doc.setLineWidth(0.7)
       this.doc.line(x, this.y + 2, x + width, this.y + 2)
@@ -266,7 +302,7 @@ class PdfWriter {
   }
 
   private list(block: Extract<Block, { type: 'list' }>, level: number, x: number, width: number) {
-    const lineHeight = BODY_SIZE * LINE_RATIO
+    const lineHeight = BODY_SIZE * this.lineRatio
     const markerWidth = block.ordered ? 22 : 15
     const itemX = x + 4
     const textX = itemX + markerWidth
@@ -407,11 +443,11 @@ class PdfWriter {
       case 'paragraph':
         // A line like "as follows:" must not be left alone at the bottom of a page.
         if (keepWithNext) {
-          const height = this.layout(block.inlines, width, BODY_SIZE).length * BODY_SIZE * LINE_RATIO
-          this.ensure(height + BODY_SIZE * LINE_RATIO * 3)
+          const height = this.layout(block.inlines, width, BODY_SIZE).length * BODY_SIZE * this.lineRatio
+          this.ensure(height + BODY_SIZE * this.lineRatio * 3)
         }
         this.paragraph(block.inlines, x, width)
-        this.y += 8
+        this.y += this.template === 'resume' ? 6 : 8
         break
       case 'list':
         this.list(block, 0, x, width)
@@ -482,13 +518,14 @@ class PdfWriter {
 
 /** Builds the PDF. Exported so tests and tools can inspect it without a browser. */
 export function buildPdfDocument(JsPdf: JsPdfClass, content: string, fallbackTitle = '', template: DocumentTemplate = 'professional') {
-  const parsed = parseDocument(content)
+  const raw = parseDocument(content)
+  const parsed = template === 'resume' ? normalizeResumeDocument(raw) : raw
   const label = parsed.title ?? fallbackTitle
   const doc = new JsPdf({ unit: 'pt', format: 'a4', compress: true })
   doc.setProperties({ title: label || 'Document', creator: 'Dabba' })
   const writer = new PdfWriter(doc, template)
   writer.render(parsed.title, parsed.blocks)
-  writer.addFooters(label)
+  if (template !== 'resume') writer.addFooters(label)
   return doc
 }
 

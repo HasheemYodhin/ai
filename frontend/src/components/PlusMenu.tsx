@@ -1,7 +1,7 @@
 import { useDialogFocus } from '@/hooks/useDialogFocus'
 import { useState, useRef, useEffect } from 'react'
 import {
-  Plus, Paperclip, Camera, FolderPlus, Sparkles, Globe,
+  Plus, Paperclip, Camera, FolderPlus, Sparkles, Globe, FileText,
   Wand2, Plug, Puzzle, Telescope, ChevronRight, Check, Loader2, Trash2, Lock, Slack as SlackIcon,
 } from 'lucide-react'
 import type { SimpleIcon } from 'simple-icons'
@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils'
 export type ActiveMode =
   | { kind: 'chat' }
   | { kind: 'image' }
+  | { kind: 'resume'; formats: Array<'pdf' | 'docx'> }
   | { kind: 'skill'; skillId: string; name: string }
   | { kind: 'agent'; label: string; effort?: string; hint?: string; allowedTools?: string[] }
 
@@ -190,6 +191,8 @@ export function PlusMenu({
 
           <MenuItem icon={<Wand2 className="w-4 h-4" />} label="Create an image" active={mode.kind === 'image'}
             onClick={() => { onModeChange(mode.kind === 'image' ? { kind: 'chat' } : { kind: 'image' }); close() }} />
+          <MenuItem icon={<FileText className="w-4 h-4" />} label="Create résumé" active={mode.kind === 'resume'}
+            onClick={() => { onModeChange(mode.kind === 'resume' ? { kind: 'chat' } : { kind: 'resume', formats: ['pdf', 'docx'] }); close() }} />
 
           {isAdmin ? <>
           <MenuItem icon={<Globe className="w-4 h-4" />} label="Web search"

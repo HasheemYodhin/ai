@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback, useMemo, useState, lazy, Suspense } from 'react'
 import { FLUX_IMAGE_MODEL } from '@/lib/models'
-import type { Message, Project, ExtractedDocument, DocumentAttachment, Conversation } from '@/types'
+import type { DocumentFormat } from '@/lib/download'
+import type { Message, Project, SendMessageOptions, Conversation } from '@/types'
 import { apiClient, type SavedChatMessage } from '@/api/client'
 import { MessageBubble } from './MessageBubble'
 import { preloadMarkdownRenderer } from '@/lib/markdownRenderer'
@@ -19,7 +20,7 @@ const ArtifactPanel = lazy(() => import('./ArtifactPanel').then(mod => ({ defaul
 interface ChatWindowProps {
   messages: Message[]
   isLoading: boolean
-  onSend: (content: string, images?: string[], opts?: { systemPromptOverride?: string; viaVoice?: boolean; documents?: ExtractedDocument[]; attachments?: DocumentAttachment[] }) => void
+  onSend: (content: string, images?: string[], opts?: SendMessageOptions) => void
   onRunAgentMode: (content: string, opts: { label: string; effort?: string; hint?: string; allowedTools?: string[]; viaVoice?: boolean; planMode?: boolean }) => void
   onGenerateImage: (prompt: string) => void
   onStop: () => void
@@ -44,6 +45,7 @@ interface ChatWindowProps {
   onJump: (chatId: string, messageId: string, preserveFocus?: boolean) => void
   onBranch: (messageId: string) => void
   onRecover: (messageId: string) => Promise<void>
+  onRetryDocument: (messageId: string, format: DocumentFormat) => Promise<void>
   flushConversation: (chatId: string) => Promise<void>
   loadSharePreview: (chatId: string) => Promise<Conversation>
 }
@@ -72,7 +74,7 @@ export function ChatWindow({
   projects, currentProjectId, onAddToProject, initialMode, onInitialModeConsumed, isTemporary,
   pendingApproval, onApprovalDecision, pendingPlanApproval, onPlanApprovalDecision,
   conversationTitle, messageJump, onMessageJumpComplete,
-  chatId, onJump, onBranch, onRecover, flushConversation, loadSharePreview,
+  chatId, onJump, onBranch, onRecover, onRetryDocument, flushConversation, loadSharePreview,
 }: ChatWindowProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -219,7 +221,7 @@ export function ChatWindow({
     setRevealingId(current => revealing ? id : current === id ? null : current)
   }, [])
   const lastMessage = messages[messages.length - 1]
-  const showFollowUps = lastMessage?.role === 'assistant' && !isLoading && !lastMessage.error && !lastMessage.generatedFiles?.length && revealingId !== lastMessage.id
+  const showFollowUps = lastMessage?.role === 'assistant' && !isLoading && !lastMessage.error && !lastMessage.documentRequest && !lastMessage.generatedFiles?.length && revealingId !== lastMessage.id
   // The chips render only once the reply has finished revealing, i.e. after
   // the streaming auto-scroll ran, so they used to sit below the fold, half
   // hidden behind the composer. Scroll again when they appear.
@@ -339,6 +341,7 @@ export function ChatWindow({
               saved={savedIds.has(msg.id)}
               onSave={chatId && !isTemporary && !isLoading && !busy ? value => void setSavedMessage(chatId, msg.id, value) : undefined}
               onBranch={!isTemporary && !isLoading ? () => onBranch(msg.id) : undefined}
+              onRetryDocument={msg.documentOutput ? onRetryDocument : undefined}
               onRecover={!isLoading && msg.model !== FLUX_IMAGE_MODEL && msg.recoveryRequestId && !busy ? () => void recover(msg.id) : undefined}
               onSourceJump={messageId => onJump(chatId ?? '__temporary__', messageId)}
             />

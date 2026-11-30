@@ -5,7 +5,7 @@
  * code blocks, and "Page X of Y" in the footer.
  */
 import { DOCUMENT_TEMPLATES, type DocumentTemplate } from './templates'
-import { inlinesToText, parseDocument, type Block, type Inline, type ParsedDocument } from './parse'
+import { inlinesToText, parseDocument, normalizeResumeDocument, type Block, type Inline, type ParsedDocument } from './parse'
 
 type Docx = typeof import('docx')
 type Child = import('docx').Paragraph | import('docx').Table
@@ -205,14 +205,20 @@ function renderList(docx: Docx, block: Extract<Block, { type: 'list' }>, context
 export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTitle = '', template: DocumentTemplate = 'professional') {
   const { Document, Paragraph, Footer, AlignmentType, BorderStyle, HeadingLevel, LevelFormat, PageNumber, TextRun } = docx
   const { heading: headingColor, accent, tableHeader, titleSize } = DOCUMENT_TEMPLATES[template]
-  const colors: typeof COLORS = { ...COLORS, heading: headingColor, accent, tableHeader }
+  const resume = template === 'resume'
+  const colors: typeof COLORS = {
+    ...COLORS,
+    ...(resume ? { ink: '111111', muted: '111111', link: '111111' } : {}),
+    heading: headingColor, accent, tableHeader,
+  }
   const context: Context = { orderedInstance: 0, colors }
 
+  const document = resume ? normalizeResumeDocument(parsed) : parsed
   const children: Child[] = []
-  if (parsed.title) {
-    children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun(parsed.title)] }))
+  if (document.title) {
+    children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun(document.title)] }))
   }
-  for (const block of parsed.blocks) children.push(...renderBlock(docx, block, context))
+  for (const block of document.blocks) children.push(...renderBlock(docx, block, context))
   if (!children.length) children.push(new Paragraph({ children: [] }))
 
   const bulletLevels = ['\u2022', '\u25E6', '\u25AA'].map((text, level) => ({
@@ -244,7 +250,7 @@ export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTi
       default: {
         document: {
           run: { font: BODY_FONT, size: 22, color: colors.ink },
-          paragraph: { spacing: { after: 140, line: 288 } },
+          paragraph: { spacing: { after: resume ? 120 : 140, line: resume ? 276 : 288 } },
         },
       },
       paragraphStyles: [
@@ -252,14 +258,15 @@ export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTi
           id: 'Title', name: 'Title', basedOn: 'Normal', next: 'Normal', quickFormat: true,
           run: { size: titleSize * 2, bold: true, color: template === 'professional' ? '111827' : headingColor, font: BODY_FONT },
           paragraph: {
-            spacing: { after: 280 },
-            border: template === 'minimal' ? undefined : { bottom: { style: BorderStyle.SINGLE, size: 12, color: colors.accent, space: 8 } },
+            spacing: { after: resume ? 120 : 280 },
+            keepNext: resume || undefined,
+            border: resume || template === 'minimal' ? undefined : { bottom: { style: BorderStyle.SINGLE, size: 12, color: colors.accent, space: 8 } },
           },
         },
         // The footer's own size, so the page-number fields match the text around them.
         { id: 'Footer', name: 'footer', basedOn: 'Normal', run: { size: 18, color: '6B7280' }, paragraph: { spacing: { after: 0 } } },
-        heading('Heading1', 'heading 1', 34, 400, 140, 0),
-        heading('Heading2', 'heading 2', 28, 300, 110, 1),
+        heading('Heading1', 'heading 1', resume ? 24 : 34, resume ? 240 : 400, resume ? 100 : 140, 0),
+        heading('Heading2', 'heading 2', resume ? 22 : 28, resume ? 140 : 300, resume ? 60 : 110, 1),
         heading('Heading3', 'heading 3', 24, 220, 90, 2, '374151'),
         heading('Heading4', 'heading 4', 22, 180, 70, 3, '374151'),
       ],
@@ -275,9 +282,12 @@ export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTi
     },
     sections: [{
       properties: {
-        page: { margin: { top: 1247, bottom: 1247, left: PAGE_MARGIN, right: PAGE_MARGIN } },
+        page: {
+          size: resume ? { width: 11906, height: 16838 } : undefined,
+          margin: { top: 1247, bottom: 1247, left: PAGE_MARGIN, right: PAGE_MARGIN },
+        },
       },
-      footers: {
+      footers: resume ? undefined : {
         default: new Footer({
           children: [new Paragraph({
             style: 'Footer',

@@ -2,12 +2,12 @@ import { useState, useCallback, useRef, useLayoutEffect } from 'react'
 import { FLUX_IMAGE_MODEL } from '@/lib/models'
 import { v4 as uuidv4 } from 'uuid'
 import { apiClient, HttpResponseError, TerminalChatError } from '@/api/client'
-import type { Message, AgentStep, ChatSource, ExtractedDocument, DocumentAttachment, DocumentProgress, DocumentRequest, GeneratedFile } from '@/types'
+import type { Message, AgentStep, ChatSource, SendMessageOptions, DocumentAttachment, DocumentProgress, DocumentRequest, GeneratedFile } from '@/types'
 import { useSettings } from '@/hooks/useSettings'
 import { useModels } from '@/hooks/useModels'
 import { ocrImages } from '@/lib/ocr'
 import { createGeneratedDocument, type DocumentFormat } from '@/lib/download'
-import { documentTemplateInstruction, templateForPrompt, type DocumentTemplate } from '@/lib/documents/templates'
+import { documentTemplateInstruction, mentionsResume, requestsNewResume, templateForPrompt, type DocumentTemplate } from '@/lib/documents/templates'
 
 const FILE_EXPORT_CAPABILITY = [
   'This chat client can create and attach real PDF, Word (.docx), Markdown (.md), Excel (.xlsx),',
@@ -57,7 +57,7 @@ function requestedDocumentFormats(
   const asksForFile = /\b(create|generate|make|export|convert|save|give|provide|prepare|build|produce|download|need|want|write)\b|\b(?:pdf|docx|word|markdown|md)\s+please\b/i.test(prompt)
 
   const formats: DocumentFormat[] = []
-  if (asksForFile) {
+  if (asksForFile || (mentionsResume(prompt) && /\b(?:as|in|to)\s+(?:a\s+)?(?:pdf|docx|word|markdown|md)\b/i.test(prompt))) {
     if (/\b(pdf|portable document)\b/i.test(prompt)) formats.push('pdf')
     if (/\b(docx|word\s+(?:file|document|format|please)|microsoft word)\b|\b(?:as|in|to|pdf|markdown|md)[\s,/]+word\b(?![-\s]+(?:count|list|game|cloud|search|by))|\bword\s*(?:,|\/|and\b)\s*(?:a\s+)?(?:pdf|docx|markdown|md)\b/i.test(prompt)) formats.push('docx')
     if (/\b(xlsx|excel|spreadsheet|workbook)\b/i.test(prompt)) formats.push('xlsx')
@@ -72,12 +72,14 @@ function requestedDocumentFormats(
       if (format && !formats.includes(format)) formats.push(format)
     }
   }
-  return formats
+  return !formats.length && requestsNewResume(prompt) ? ['pdf', 'docx'] : formats
 }
 
 function documentRequestFor(prompt: string, fallback: DocumentTemplate, attachments?: DocumentAttachment[]): DocumentRequest | undefined {
   const formats = requestedDocumentFormats(prompt, attachments)
-  return formats.length ? { formats, template: templateForPrompt(prompt, fallback) } : undefined
+  if (!formats.length) return undefined
+  const editingResume = EDIT_DOCUMENT_RE.test(prompt) && attachments?.some(file => mentionsResume(file.name.replace(/[_-]/g, ' ')))
+  return { formats, template: templateForPrompt(prompt, editingResume ? 'resume' : fallback) }
 }
 
 async function buildDocumentReply(
@@ -114,9 +116,8 @@ async function buildDocumentReply(
     }
     publish()
   }
-  if (!files.length) throw new Error('Could not create the requested files. Try again.')
   return {
-    content: '', generatedFiles: files, documentOutput: body, documentSummary: summary,
+    content: '', generatedFiles: files, documentOutput: body, documentSummary: summary, documentBaseName: baseName,
     documentProgress: { stage: 'finished' as const, formats },
   }
 }
@@ -151,12 +152,13 @@ interface UseChatReturn {
   addMessage: (content: string, role?: Message['role'], extra?: Partial<Message>) => Message
   updateMessage: (id: string, updates: Partial<Message>) => void
   clearMessages: () => void
-  sendMessage: (content: string, images?: string[], opts?: { conversationId?: string; systemPromptOverride?: string; viaVoice?: boolean; documents?: ExtractedDocument[]; attachments?: DocumentAttachment[] }) => Promise<void>
+  sendMessage: (content: string, images?: string[], opts?: SendMessageOptions & { conversationId?: string }) => Promise<void>
   runAgentMode: (content: string, opts: { conversationId?: string; label: string; effort?: string; hint?: string; allowedTools?: string[]; viaVoice?: boolean }) => Promise<void>
   generateImage: (prompt: string, conversationId?: string) => Promise<void>
   editMessage: (id: string, content: string) => Promise<void>
   regenerate: (id: string, overrides?: { model?: string; effort?: string }) => Promise<void>
   recoverReply: (id: string) => Promise<void>
+  retryDocument: (id: string, format: DocumentFormat) => Promise<void>
   stopGeneration: () => void
   setMessages: (messages: Message[], conversationId?: string) => void
   pendingApproval: PendingApproval | null
@@ -194,6 +196,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
   const [pendingPlanApproval, setPendingPlanApproval] = useState<PendingPlanApproval | null>(null)
   const activeConversationRef = useRef<string | null>(activeConversationId)
   const conversationMessagesRef = useRef<Map<string, Message[]>>(new Map())
+  const documentRetriesRef = useRef(new Set<string>())
   const { models } = useModels()
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map())
   const onConversationUpdateRef = useRef(onConversationUpdate)
@@ -342,11 +345,18 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
   const runCompletion = useCallback(async (
     historyMessages: Message[],
     assistantId: string,
-    overrides?: { model?: string; effort?: string; systemPromptOverride?: string; imageGeneration?: boolean },
+    overrides?: { model?: string; effort?: string; systemPromptOverride?: string; imageGeneration?: boolean; documentRequest?: DocumentRequest },
     conversationId = activeConversationRef.current ?? '__draft__',
   ) => {
     const model = overrides?.model ?? settings.model
     const userMessage = [...historyMessages].reverse().find(message => message.role === 'user')
+    const requestedDocument = overrides?.documentRequest ?? userMessage?.requestedDocument
+    if (requestedDocument && model === FLUX_IMAGE_MODEL) {
+      const content = 'Choose a text model to create this document.'
+      updateMessage(assistantId, { content, error: true, model, documentRequest: requestedDocument, documentProgress: undefined }, conversationId)
+      setConversationRunning(conversationId, false)
+      return
+    }
     if (model === FLUX_IMAGE_MODEL || overrides?.imageGeneration) {
       if (!userMessage?.content.trim() || userMessage.images?.length || userMessage.documentAttachments?.length) {
         const content = 'Image generation needs a text prompt without attachments.'
@@ -368,7 +378,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const attachmentMessage = [...historyMessages].reverse().find(
       message => message.role === 'user' && message.documentAttachments?.length
     )
-    const documentRequest = userMessage && documentRequestFor(userMessage.content, settings.documentTemplate, attachmentMessage?.documentAttachments)
+    const documentRequest = requestedDocument ?? (userMessage && documentRequestFor(userMessage.content, settings.documentTemplate, attachmentMessage?.documentAttachments))
     if (documentRequest) updateMessage(assistantId, { documentRequest, documentProgress: { stage: 'drafting', formats: {} } }, conversationId)
 
     const apiMessages = [...historyMessages]
@@ -534,10 +544,10 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     }
   }, [settings, setConversationRunning, updateMessage, markDocumentEnded, models, onConversationTitle, runImageCompletion])
 
-  const sendMessage = useCallback(async (content: string, images?: string[], opts?: { conversationId?: string; systemPromptOverride?: string; viaVoice?: boolean; documents?: ExtractedDocument[]; attachments?: DocumentAttachment[] }) => {
+  const sendMessage = useCallback(async (content: string, images?: string[], opts?: SendMessageOptions & { conversationId?: string }) => {
     if ((!content.trim() && !images?.length && !opts?.attachments?.length) || isLoading) return
     const conversationId = opts?.conversationId ?? activeConversationRef.current ?? '__draft__'
-    if (settings.model === FLUX_IMAGE_MODEL && !images?.length && !opts?.attachments?.length) {
+    if (settings.model === FLUX_IMAGE_MODEL && !opts?.documentRequest && !images?.length && !opts?.attachments?.length) {
       return generateImage(content, conversationId)
     }
     const startingMessages = conversationMessagesRef.current.get(conversationId) ?? messages
@@ -555,11 +565,12 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         ].join('\n')
       : undefined
 
+    const userMetadata = { documentContext, documentAttachments: opts?.attachments, viaVoice: opts?.viaVoice, requestedDocument: opts?.documentRequest }
     let userMessage: Message
     if (images?.length) {
       if (models.some(model => model.id === settings.model && model.supportsVision)) {
         // Vision model: attach images as multimodal parts (sent by the client).
-        userMessage = addMessage(content, 'user', { images, imageMode: 'vision', documentContext, documentAttachments: opts?.attachments, viaVoice: opts?.viaVoice }, conversationId)
+        userMessage = addMessage(content, 'user', { ...userMetadata, images, imageMode: 'vision' }, conversationId)
       } else {
         // Non-vision model: OCR the images to text and bake it into the prompt,
         // but keep the thumbnails for display.
@@ -574,16 +585,16 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         const augmented = ocrText
           ? `${content}\n\n[Text extracted from image(s)]:\n${ocrText}`.trim()
           : content
-        userMessage = addMessage(augmented, 'user', { images, imageMode: 'ocr', documentContext, documentAttachments: opts?.attachments, viaVoice: opts?.viaVoice }, conversationId)
+        userMessage = addMessage(augmented, 'user', { ...userMetadata, images, imageMode: 'ocr' }, conversationId)
       }
     } else {
-      userMessage = addMessage(content, 'user', { documentContext, documentAttachments: opts?.attachments, viaVoice: opts?.viaVoice }, conversationId)
+      userMessage = addMessage(content, 'user', userMetadata, conversationId)
     }
 
     const attachments = userMessage.documentAttachments?.length
       ? userMessage.documentAttachments
       : [...startingMessages].reverse().find(message => message.role === 'user' && message.documentAttachments?.length)?.documentAttachments
-    const documentRequest = documentRequestFor(userMessage.content, settings.documentTemplate, attachments)
+    const documentRequest = opts?.documentRequest ?? documentRequestFor(userMessage.content, settings.documentTemplate, attachments)
     const assistantMessage = addMessage('', 'assistant', {
       viaVoice: opts?.viaVoice, documentRequest,
       documentProgress: documentRequest ? { stage: 'drafting', formats: {} } : undefined,
@@ -596,7 +607,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     // picked a mode/skill manually via the "+" menu — real trigger-based
     // Skills invocation instead of requiring a menu click every time.
     let effectiveOpts = opts
-    if (!opts?.systemPromptOverride && content.trim()) {
+    if (!opts?.systemPromptOverride && !opts?.documentRequest && content.trim()) {
       try {
         // Best-effort, and capped: a slow or cold server must not hold up the
         // model request (it used to wait for this call with no time limit).
@@ -868,6 +879,33 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     }, conversationId)
   }, [updateMessage, markDocumentEnded, setConversationRunning])
 
+  const retryDocument = useCallback(async (id: string, format: DocumentFormat) => {
+    const conversationId = activeConversationRef.current
+    if (!conversationId) return
+    const readMessage = () => conversationMessagesRef.current.get(conversationId)?.find(message => message.id === id)
+    const original = readMessage()
+    const request = original?.documentRequest
+    const body = original?.documentOutput
+    if (!body || !request?.formats.includes(format) || original.documentProgress?.formats[format] !== 'failed') return
+
+    const key = JSON.stringify([conversationId, id, format])
+    if (documentRetriesRef.current.has(key)) return
+    documentRetriesRef.current.add(key)
+    try {
+      const previousName = original.generatedFiles?.[0]?.name.replace(/\.[^.]+$/, '')
+      const baseName = original.documentBaseName ?? previousName ?? titleFromContent(body)
+      const file = await createGeneratedDocument(body, baseName || 'Document', format, request.template)
+      const latest = readMessage()
+      if (latest?.documentOutput !== body || latest.documentProgress?.formats[format] !== 'failed') return
+      updateMessage(id, {
+        generatedFiles: [...(latest.generatedFiles ?? []), file],
+        documentProgress: { ...latest.documentProgress, formats: { ...latest.documentProgress.formats, [format]: 'ready' } },
+      }, conversationId)
+    } finally {
+      documentRetriesRef.current.delete(key)
+    }
+  }, [updateMessage])
+
   // Regenerates an assistant reply (also serves as retry-on-error), optionally
   // with a different model/effort than the current settings.
   const regenerate = useCallback(async (id: string, overrides?: { model?: string; effort?: string }) => {
@@ -884,8 +922,9 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const wasImage = previous.imageGeneration || !!previous.generatedImages?.length
     await runCompletion(history, assistantMessage.id, {
       ...overrides,
-      model: overrides?.model ?? (previous.error || wasImage ? previous.model : undefined),
+      model: overrides?.model ?? (wasImage || (previous.error && !(previous.documentRequest && previous.model === FLUX_IMAGE_MODEL)) ? previous.model : undefined),
       imageGeneration: !overrides?.model && wasImage,
+      documentRequest: previous.documentRequest,
     })
   }, [messages, isLoading, runCompletion, setMessages])
 
@@ -903,6 +942,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     editMessage,
     regenerate,
     recoverReply,
+    retryDocument,
     stopGeneration,
     setMessages,
     pendingApproval,

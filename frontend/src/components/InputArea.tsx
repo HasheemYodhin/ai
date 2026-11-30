@@ -11,10 +11,10 @@ import { ModelSwitcher } from './ModelSwitcher'
 import { useSkills } from '@/hooks/useSkills'
 import { useSettings } from '@/hooks/useSettings'
 import { FLUX_IMAGE_MODEL } from '@/lib/models'
-import type { UploadedFile, Project, ExtractedDocument, DocumentAttachment } from '@/types'
+import type { UploadedFile, Project, ExtractedDocument, SendMessageOptions } from '@/types'
 
 interface InputAreaProps {
-  onSend: (content: string, images?: string[], opts?: { systemPromptOverride?: string; viaVoice?: boolean; documents?: ExtractedDocument[]; attachments?: DocumentAttachment[] }) => void
+  onSend: (content: string, images?: string[], opts?: SendMessageOptions) => void
   onRunAgentMode: (content: string, opts: { label: string; effort?: string; hint?: string; allowedTools?: string[]; viaVoice?: boolean; planMode?: boolean }) => void
   onGenerateImage: (prompt: string) => void
   onStop: () => void
@@ -233,6 +233,11 @@ export function InputArea({
   const handleSend = useCallback(async () => {
     const trimmed = value.trim()
     if ((!trimmed && files.length === 0) || isLoading || isExtractingDocuments || disabled) return
+    if (mode.kind === 'resume' && settings.model === FLUX_IMAGE_MODEL) {
+      setFileError('Choose a text model to create a résumé.')
+      return
+    }
+    setFileError(null)
 
     if (mode.kind === 'agent') {
       onRunAgentMode(trimmed, { label: mode.label, effort: mode.effort, hint: mode.hint, allowedTools: mode.allowedTools, viaVoice: pendingViaVoice, planMode: planModeEnabled })
@@ -287,6 +292,7 @@ export function InputArea({
         systemPromptOverride,
         viaVoice: pendingViaVoice,
         documents,
+        documentRequest: mode.kind === 'resume' ? { template: 'resume', formats: mode.formats } : undefined,
         attachments: otherFiles.map(file => ({
           name: file.name,
           size: file.size,
@@ -300,7 +306,7 @@ export function InputArea({
     extractedFiles.current.clear()
     setFiles([])
     setPendingViaVoice(false)
-  }, [value, files, isLoading, isExtractingDocuments, disabled, mode, imageMode, onSend, onRunAgentMode, onGenerateImage, skills, pendingViaVoice, planModeEnabled])
+  }, [value, files, isLoading, isExtractingDocuments, disabled, mode, imageMode, settings.model, onSend, onRunAgentMode, onGenerateImage, skills, pendingViaVoice, planModeEnabled])
 
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
     // IME keyboards emit Enter while composing; never submit partial text.
@@ -329,14 +335,16 @@ export function InputArea({
       ? { icon: Bot, label: mode.label, placeholder: connectorName ? `Ask ${connectorName}…` : `${mode.label}…` }
       : mode.kind === 'skill'
         ? { icon: Sparkles, label: mode.name, placeholder }
-        : null
+        : mode.kind === 'resume'
+          ? { icon: FileText, label: 'Create résumé', placeholder: 'Describe your experience or attach your résumé…' }
+          : null
   const effectivePlaceholder = modeChip?.placeholder ?? (imageMode ? 'Describe the image to generate…' : placeholder)
 
   return (
     <div className="bg-transparent">
       <div className="max-w-3xl mx-auto px-1 pt-2 pb-4 sm:px-4">
         {modeChip && (
-          <div className="flex items-center gap-1.5 mb-2">
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent/10 text-accent text-xs font-medium">
               {connectorName
                 ? <ConnectorMenuIcon name={connectorName} compact />
@@ -346,6 +354,28 @@ export function InputArea({
                 <X className="w-3 h-3" />
               </button>
             </span>
+            {mode.kind === 'resume' && (
+              <div role="group" aria-label="Résumé formats" className="flex items-center gap-2 px-1 text-xs">
+                {(['pdf', 'docx'] as const).map(format => {
+                  const checked = mode.formats.includes(format)
+                  return (
+                    <label key={format} className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        className="accent-accent"
+                        checked={checked}
+                        disabled={checked && mode.formats.length === 1}
+                        onChange={() => setMode({
+                          kind: 'resume',
+                          formats: checked ? mode.formats.filter(selected => selected !== format) : [...mode.formats, format],
+                        })}
+                      />
+                      {format === 'pdf' ? 'PDF' : 'Word'}
+                    </label>
+                  )
+                })}
+              </div>
+            )}
             {mode.kind === 'agent' && (
               <button
                 type="button"

@@ -241,3 +241,140 @@ export function toMarkdownFile(raw: string): string {
   const cleaned = cleanMarkdown(raw)
   return cleaned ? `${cleaned}\n` : ''
 }
+
+/** Keep résumé content in reading order if the model returned a decorative block. */
+function plainResumeBlocks(blocks: Block[]): Block[] {
+  return blocks.flatMap((block): Block[] => {
+    switch (block.type) {
+      case 'rule':
+        return []
+      case 'quote':
+        return plainResumeBlocks(block.blocks)
+      case 'table':
+        return [block.header, ...block.rows].map(row => ({
+          type: 'paragraph',
+          inlines: row.flatMap((cell, index) => index ? [{ text: ' | ' }, ...cell] : cell),
+        }))
+      case 'code':
+        return block.text.split('\n').map(text => ({ type: 'paragraph', inlines: [{ text }] }))
+      case 'list':
+        return [{ ...block, items: block.items.map(item => ({ checked: null, blocks: plainResumeBlocks(item.blocks) })) }]
+      default:
+        return [block]
+    }
+  })
+}
+
+const RESUME_SECTIONS = [
+  'SUMMARY', 'SKILLS', 'WORK EXPERIENCE', 'EDUCATION', 'CERTIFICATIONS', 'PROJECTS',
+] as const
+type ResumeSection = typeof RESUME_SECTIONS[number] | 'CONTACT'
+
+const RESUME_SECTION_NAMES: Record<string, ResumeSection> = {
+  contact: 'CONTACT', 'contact information': 'CONTACT', 'contact details': 'CONTACT',
+  summary: 'SUMMARY', 'professional summary': 'SUMMARY', 'career summary': 'SUMMARY',
+  profile: 'SUMMARY', 'professional profile': 'SUMMARY', 'career objective': 'SUMMARY',
+  skills: 'SKILLS', 'technical skills': 'SKILLS', 'core competencies': 'SKILLS', 'core skills': 'SKILLS',
+  experience: 'WORK EXPERIENCE', 'work experience': 'WORK EXPERIENCE',
+  'professional experience': 'WORK EXPERIENCE', 'employment history': 'WORK EXPERIENCE',
+  education: 'EDUCATION', 'academic background': 'EDUCATION', qualifications: 'EDUCATION',
+  certifications: 'CERTIFICATIONS', 'certifications and licenses': 'CERTIFICATIONS',
+  projects: 'PROJECTS', 'selected projects': 'PROJECTS', 'personal projects': 'PROJECTS',
+}
+
+function resumeLinkTarget(text: string, phone: boolean): string | undefined {
+  if (/^(?:https?:\/\/|mailto:|tel:)/i.test(text)) return text
+  if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(text)) return `mailto:${text}`
+  if (/^(?:www\.|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/)/i.test(text)) return `https://${text}`
+  if (phone) {
+    const digits = text.replace(/\D/g, '')
+    if (digits.length >= 7 && digits.length <= 15) return `tel:${text.startsWith('+') ? '+' : ''}${digits}`
+  }
+  return undefined
+}
+
+function resumeLinks(inlines: Inline[], phone = false): Inline[] {
+  const tokens = /(?:https?:\/\/|www\.|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/)[^\s<>()|]+|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|(?:\+\d|\(\d{2,4}\)|\d)[\d ().-]{5,}\d/gi
+  return inlines.flatMap((item): Inline[] => {
+    if (item.br) return [item]
+    if (item.link) {
+      const link = resumeLinkTarget(item.link, false)
+      const address = link?.replace(/^(?:mailto:|tel:)/i, '')
+      const text = address && !item.text.includes(address) ? `${item.text} (${address})` : item.text
+      return [{ ...item, text, link }]
+    }
+    const runs: Inline[] = []
+    let offset = 0
+    for (const match of item.text.matchAll(tokens)) {
+      const text = match[0].replace(/[.,;:!?]+$/, '')
+      const link = resumeLinkTarget(text, phone)
+      if (!link) continue
+      if (match.index > offset) runs.push({ ...item, text: item.text.slice(offset, match.index) })
+      runs.push({ ...item, text, link })
+      offset = match.index + text.length
+    }
+    if (offset < item.text.length) runs.push({ ...item, text: item.text.slice(offset) })
+    return runs
+  })
+}
+
+function resumeProjectLinks(block: Block): Block {
+  if (block.type === 'heading' || block.type === 'paragraph') {
+    return { ...block, inlines: resumeLinks(block.inlines) }
+  }
+  return block.type === 'list'
+    ? { ...block, items: block.items.map(item => ({ ...item, blocks: item.blocks.map(resumeProjectLinks) })) }
+    : block
+}
+
+function resumeContact(block: Block): Block[] {
+  if (block.type !== 'paragraph') return [block]
+  const lines: Inline[][] = [[]]
+  for (const item of resumeLinks(block.inlines, true)) {
+    if (item.br) { lines.push([]); continue }
+    const [first, ...rest] = item.link ? [item.text] : item.text.split('|')
+    lines[lines.length - 1].push({ ...item, text: first })
+    for (const text of rest) lines.push([{ ...item, text }])
+  }
+  return lines.flatMap((line): Block[] => {
+    const first = line.findIndex(item => item.text.trim())
+    if (first < 0) return []
+    const inlines = line.slice(first)
+    while (!inlines[inlines.length - 1].text.trim()) inlines.pop()
+    inlines[0].text = inlines[0].text.trimStart()
+    const last = inlines[inlines.length - 1]
+    last.text = last.text.trimEnd()
+    return [{ type: 'paragraph', inlines }]
+  })
+}
+
+/** Convert common résumé headings to fixed sections without inventing or dropping facts. */
+export function normalizeResumeDocument(parsed: ParsedDocument): ParsedDocument {
+  const sections = new Map<ResumeSection, Block[]>()
+  const other: Block[] = []
+  let current: Block[] = []
+  sections.set('CONTACT', current)
+  for (const block of plainResumeBlocks(parsed.blocks)) {
+    if (block.type === 'heading' || block.type === 'paragraph') {
+      const name = inlinesToText(block.inlines).toLowerCase().replace(/:$/, '')
+      const section = RESUME_SECTION_NAMES[name]
+      if (section && Object.prototype.hasOwnProperty.call(RESUME_SECTION_NAMES, name)) {
+        current = sections.get(section) ?? []
+        sections.set(section, current)
+        continue
+      }
+      if (block.type === 'heading' && block.level === 1) current = other
+    }
+    current.push(block)
+  }
+
+  const blocks: Block[] = (sections.get('CONTACT') ?? []).flatMap(resumeContact)
+  for (const section of RESUME_SECTIONS) {
+    const content = sections.get(section)
+    if (content?.length) {
+      blocks.push({ type: 'heading', level: 1, inlines: [{ text: section }] },
+        ...(section === 'PROJECTS' ? content.map(resumeProjectLinks) : content))
+    }
+  }
+  return { title: parsed.title, blocks: [...blocks, ...other] }
+}
