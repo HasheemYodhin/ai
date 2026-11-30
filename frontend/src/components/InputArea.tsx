@@ -11,6 +11,7 @@ import { ModelSwitcher } from './ModelSwitcher'
 import { useSkills } from '@/hooks/useSkills'
 import { useSettings } from '@/hooks/useSettings'
 import { FLUX_IMAGE_MODEL } from '@/lib/models'
+import { RESUME_LAYOUTS, RESUME_TEMPLATES } from '@/lib/documents/templates'
 import type { UploadedFile, Project, ExtractedDocument, SendMessageOptions } from '@/types'
 
 interface InputAreaProps {
@@ -292,7 +293,7 @@ export function InputArea({
         systemPromptOverride,
         viaVoice: pendingViaVoice,
         documents,
-        documentRequest: mode.kind === 'resume' ? { template: 'resume', formats: mode.formats } : undefined,
+        documentRequest: mode.kind === 'resume' ? { template: mode.template, formats: mode.formats } : undefined,
         attachments: otherFiles.map(file => ({
           name: file.name,
           size: file.size,
@@ -366,7 +367,7 @@ export function InputArea({
                         checked={checked}
                         disabled={checked && mode.formats.length === 1}
                         onChange={() => setMode({
-                          kind: 'resume',
+                          ...mode,
                           formats: checked ? mode.formats.filter(selected => selected !== format) : [...mode.formats, format],
                         })}
                       />
@@ -375,6 +376,22 @@ export function InputArea({
                   )
                 })}
               </div>
+            )}
+            {mode.kind === 'resume' && (
+              <label className="flex min-w-0 items-center gap-1.5 px-1 text-xs">
+                Résumé template
+                <select
+                  value={mode.template}
+                  disabled={isLoading || isExtractingDocuments}
+                  onChange={event => {
+                    const template = RESUME_TEMPLATES.find(value => value === event.target.value)
+                    if (template) setMode({ ...mode, template })
+                  }}
+                  className="min-w-0 rounded-lg border border-border bg-surface px-2 py-1.5 text-base dark:border-border-dark dark:bg-surface-dark-secondary sm:text-xs"
+                >
+                  {RESUME_TEMPLATES.map(template => <option key={template} value={template}>{RESUME_LAYOUTS[template].label}</option>)}
+                </select>
+              </label>
             )}
             {mode.kind === 'agent' && (
               <button

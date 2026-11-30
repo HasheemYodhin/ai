@@ -8,7 +8,7 @@
  * Other scripts cannot be drawn with them; a note at the end of the file says
  * so and points to the Word export.
  */
-import { DOCUMENT_TEMPLATES, type DocumentTemplate } from './templates'
+import { DOCUMENT_TEMPLATES, resumeLayout, type DocumentTemplate } from './templates'
 import { inlinesToText, parseDocument, normalizeResumeDocument, type Align, type Block, type DocumentSource, type Inline } from './parse'
 
 type JsPdfClass = typeof import('jspdf').jsPDF
@@ -104,17 +104,19 @@ class PdfWriter {
 
   private readonly colors: typeof COLORS
   private readonly lineRatio: number
+  private readonly resume: ReturnType<typeof resumeLayout>
 
   constructor(private readonly doc: Pdf, private readonly template: DocumentTemplate) {
     const { heading, accent, tableHeader } = DOCUMENT_TEMPLATES[template]
-    this.lineRatio = template === 'resume' ? 1.15 : 1.45
-    this.colors = { ...COLORS, ...(template === 'resume' ? { ink: '#111111', muted: '#111111', link: '#111111' } : {}), heading: `#${heading}`, accent: `#${accent}`, tableHeader: `#${tableHeader}` }
+    this.resume = resumeLayout(template)
+    this.lineRatio = this.resume ? 1.15 : 1.45
+    this.colors = { ...COLORS, ...(this.resume ? { ink: '#111111', muted: '#111111', link: `#${heading}` } : {}), heading: `#${heading}`, accent: `#${accent}`, tableHeader: `#${tableHeader}` }
   }
 
   // ── measuring and drawing text ──
 
   private font(style: FontStyle, size: number, code = false) {
-    this.doc.setFont(code ? 'courier' : 'helvetica', style)
+    this.doc.setFont(code ? 'courier' : this.resume?.serif ? 'times' : 'helvetica', style)
     this.doc.setFontSize(size)
   }
 
@@ -183,7 +185,7 @@ class PdfWriter {
     if (align === 'right') cursor = x + width - line.width
     else if (align === 'center') cursor = x + (width - line.width) / 2
 
-    if (this.template === 'resume') {
+    if (this.resume) {
       this.font(line.words.every(word => word.style === 'bold') ? 'bold' : 'normal', size)
       doc.setTextColor(color)
       let text = ''
@@ -268,10 +270,10 @@ class PdfWriter {
     const lines = this.layout([{ text }], CONTENT_WIDTH, titleSize, { bold: true })
     for (const line of lines) {
       this.ensure(height)
-      this.drawLine(line, MARGIN.left, this.y, height, titleSize, CONTENT_WIDTH, this.colors.heading)
+      this.drawLine(line, MARGIN.left, this.y, height, titleSize, CONTENT_WIDTH, this.colors.heading, this.resume?.centeredTitle ? 'center' : null)
       this.y += height
     }
-    if (this.template === 'resume') { this.y += 6; return }
+    if (this.resume) { this.y += 6; return }
     if (this.template === 'minimal') { this.y += 18; return }
     this.y += 4
     this.doc.setDrawColor(this.colors.accent)
@@ -281,7 +283,7 @@ class PdfWriter {
   }
 
   private heading(block: Extract<Block, { type: 'heading' }>, x: number, width: number) {
-    const spec = (this.template === 'resume' ? RESUME_HEADINGS : HEADINGS)[block.level]
+    const spec = (this.resume ? RESUME_HEADINGS : HEADINGS)[block.level]
     const lineHeight = spec.size * 1.3
     const lines = this.layout(block.inlines, width, spec.size, { bold: true })
     const before = this.atPageTop ? 0 : spec.before
@@ -292,8 +294,8 @@ class PdfWriter {
       this.drawLine(line, x, this.y, lineHeight, spec.size, width, this.colors.heading)
       this.y += lineHeight
     }
-    if (block.level === 1 && this.template !== 'resume') {
-      this.doc.setDrawColor(this.colors.rule)
+    if (block.level === 1 && (!this.resume || this.resume.sectionRule)) {
+      this.doc.setDrawColor(this.resume ? this.colors.accent : this.colors.rule)
       this.doc.setLineWidth(0.7)
       this.doc.line(x, this.y + 2, x + width, this.y + 2)
       this.y += 4
@@ -447,7 +449,7 @@ class PdfWriter {
           this.ensure(height + BODY_SIZE * this.lineRatio * 3)
         }
         this.paragraph(block.inlines, x, width)
-        this.y += this.template === 'resume' ? 6 : 8
+        this.y += this.resume ? 6 : 8
         break
       case 'list':
         this.list(block, 0, x, width)
@@ -519,13 +521,14 @@ class PdfWriter {
 /** Builds the PDF. Exported so tests and tools can inspect it without a browser. */
 export function buildPdfDocument(JsPdf: JsPdfClass, content: string, fallbackTitle = '', template: DocumentTemplate = 'professional', source?: DocumentSource) {
   const raw = parseDocument(content, source)
-  const parsed = template === 'resume' ? normalizeResumeDocument(raw) : raw
+  const resume = resumeLayout(template)
+  const parsed = resume ? normalizeResumeDocument(raw, resume.order) : raw
   const label = parsed.title ?? fallbackTitle
   const doc = new JsPdf({ unit: 'pt', format: 'a4', compress: true })
   doc.setProperties({ title: label || 'Document', creator: 'Dabba' })
   const writer = new PdfWriter(doc, template)
   writer.render(parsed.title, parsed.blocks)
-  if (template !== 'resume') writer.addFooters(label)
+  if (!resume) writer.addFooters(label)
   return doc
 }
 

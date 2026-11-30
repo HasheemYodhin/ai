@@ -12,6 +12,7 @@ import {
   siSentry, siShopify, siSqlite, siStripe, siSupabase, siYoutube,
 } from 'simple-icons'
 import type { Project } from '@/types'
+import type { ResumeTemplate } from '@/lib/documents/templates'
 import { useMcpStatus } from '@/hooks/useMcpStatus'
 import { useAuth } from '@/hooks/useAuth'
 import { useSkills } from '@/hooks/useSkills'
@@ -27,7 +28,7 @@ import { cn } from '@/lib/utils'
 export type ActiveMode =
   | { kind: 'chat' }
   | { kind: 'image' }
-  | { kind: 'resume'; formats: Array<'pdf' | 'docx'> }
+  | { kind: 'resume'; formats: Array<'pdf' | 'docx'>; template: ResumeTemplate }
   | { kind: 'skill'; skillId: string; name: string }
   | { kind: 'agent'; label: string; effort?: string; hint?: string; allowedTools?: string[] }
 
@@ -192,7 +193,7 @@ export function PlusMenu({
           <MenuItem icon={<Wand2 className="w-4 h-4" />} label="Create an image" active={mode.kind === 'image'}
             onClick={() => { onModeChange(mode.kind === 'image' ? { kind: 'chat' } : { kind: 'image' }); close() }} />
           <MenuItem icon={<FileText className="w-4 h-4" />} label="Create résumé" active={mode.kind === 'resume'}
-            onClick={() => { onModeChange(mode.kind === 'resume' ? { kind: 'chat' } : { kind: 'resume', formats: ['pdf', 'docx'] }); close() }} />
+            onClick={() => { onModeChange(mode.kind === 'resume' ? { kind: 'chat' } : { kind: 'resume', formats: ['pdf', 'docx'], template: 'resume' }); close() }} />
 
           {isAdmin ? <>
           <MenuItem icon={<Globe className="w-4 h-4" />} label="Web search"

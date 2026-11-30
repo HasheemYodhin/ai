@@ -10,7 +10,7 @@ import { apiClient } from '@/api/client'
 import { ACCENT_PRESETS, applyAccent, normalizeAccent } from '@/lib/accent'
 import { EFFORT_TIERS, modelDisplayName, providerLabel } from '@/lib/models'
 import { loadUsageStats, type UsageStats } from '@/lib/usageStats'
-import { DOCUMENT_TEMPLATES, normalizeDocumentTemplate } from '@/lib/documents/templates'
+import { DOCUMENT_TEMPLATES, normalizeDocumentTemplate, resumeLayout } from '@/lib/documents/templates'
 import { cn } from '@/lib/utils'
 import { ApiKeyPromptModal } from './ApiKeyPromptModal'
 import type { ModelInfo } from '@/types'
@@ -596,7 +596,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     <select value={localSettings.documentTemplate}
                       onChange={event => setLocalSettings(prev => ({ ...prev, documentTemplate: normalizeDocumentTemplate(event.target.value) }))}
                       className="rounded-lg border border-border bg-surface px-2 py-1.5 dark:border-border-dark dark:bg-surface-dark-secondary">
-                      {Object.entries(DOCUMENT_TEMPLATES).map(([key, template]) => <option key={key} value={key}>{template.label}</option>)}
+                      {Object.entries(DOCUMENT_TEMPLATES)
+                        .filter(([key]) => !resumeLayout(key) || key === 'resume' || key === localSettings.documentTemplate)
+                        .map(([key, template]) => <option key={key} value={key}>{template.label}</option>)}
                     </select>
                   </label>
                   <label className="flex items-center justify-between gap-3 pt-2">

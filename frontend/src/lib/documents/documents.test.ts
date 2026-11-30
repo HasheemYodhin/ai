@@ -6,7 +6,7 @@ import { jsPDF } from 'jspdf'
 import { buildDocxDocument } from './docx'
 import { buildPdfDocument, toPdfText } from './pdf'
 import { cleanMarkdown, parseDocument, toMarkdownFile } from './parse'
-import { documentTemplateInstruction, templateForPrompt } from './templates'
+import { documentTemplateInstruction, requestsNewResume, templateForPrompt } from './templates'
 import { splitDocumentReply } from './summary'
 
 const SAMPLE = [
@@ -235,4 +235,40 @@ it('uses the ATS résumé template for résumés and honors explicit template ch
   expect(body).toContain('<w:numPr>')
   expect(body).not.toContain('<w:tbl>')
   expect(body).not.toContain('<w:footerReference')
+})
+
+it.each([
+  { template: 'resume-modern', name: 'Modern', sections: ['WORK EXPERIENCE', 'SKILLS', 'PROJECTS', 'EDUCATION'], color: '19464D' },
+  { template: 'resume-executive', name: 'Executive', sections: ['WORK EXPERIENCE', 'EDUCATION', 'SKILLS', 'PROJECTS'], color: '222E43' },
+  { template: 'resume-skills', name: 'Skills-first', sections: ['SKILLS', 'PROJECTS', 'WORK EXPERIENCE', 'EDUCATION'], color: '3D4164' },
+  { template: 'resume-graduate', name: 'Graduate', sections: ['EDUCATION', 'PROJECTS', 'SKILLS', 'WORK EXPERIENCE'], color: '61462C' },
+] as const)('renders the $name résumé section order and keeps links in PDF and Word', async ({ template, name, sections, color }) => {
+  const prompt = `Create a ${name} résumé`
+  expect(requestsNewResume(prompt)).toBe(true)
+  expect(templateForPrompt(prompt, 'professional')).toBe(template)
+  const input = '# Mira Rao\n\nmira@example.com\n\n## Education\nB.Sc.\n\n## Skills\nSQL\n\n## Work Experience\nData analyst\n\n## Projects\n[Dashboard](https://example.com/dashboard)'
+  class InspectablePdf extends jsPDF {
+    constructor() { super({ unit: 'pt', format: 'a4', compress: false }) }
+  }
+  const pdf = buildPdfDocument(InspectablePdf, input, '', template).output()
+  const buffer = await docx.Packer.toBuffer(buildDocxDocument(docx, parseDocument(input), '', template))
+  const zip = await JSZip.loadAsync(buffer)
+  const word = await zip.file('word/document.xml')!.async('string')
+  const styles = await zip.file('word/styles.xml')!.async('string')
+  const relations = await zip.file('word/_rels/document.xml.rels')!.async('string')
+  for (const text of [pdf, word]) {
+    let previous = text.indexOf('mira@example.com')
+    expect(previous).toBeGreaterThanOrEqual(0)
+    for (const heading of sections) {
+      const position = text.indexOf(heading)
+      expect(position).toBeGreaterThan(previous)
+      previous = position
+    }
+    expect(text).toContain('example.com/dashboard')
+  }
+  expect(pdf).toContain('/URI (mailto:mira@example.com)')
+  expect(pdf).toContain('/URI (https://example.com/dashboard)')
+  expect(relations).toContain('Target="https://example.com/dashboard"')
+  expect(styles).toContain(`<w:color w:val="${color}"/>`)
+  expect(word).not.toContain('<w:tbl>')
 })

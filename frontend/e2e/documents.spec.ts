@@ -231,6 +231,7 @@ export async function createDocxBlob(...args) {
       await page.getByRole('button', { name: 'Create résumé' }).click()
       const formats = page.getByRole('group', { name: 'Résumé formats' })
       await expect(formats.getByRole('checkbox', { name: 'Word' })).toBeChecked()
+      await page.getByLabel('Résumé template').selectOption('resume-executive')
       await formats.getByRole('checkbox', { name: 'PDF' }).uncheck()
     }
     const box = page.getByPlaceholder(explicitMode ? 'Describe your experience or attach your résumé…' : 'Ask anything…')
@@ -244,7 +245,7 @@ export async function createDocxBlob(...args) {
     }
     await expect(progress).toHaveText('Files ready', { timeout: 60_000 })
     expect(modelCalls).toBe(1)
-    expect(modelPrompt).toContain('Document template: ATS Resume')
+    expect(modelPrompt).toContain(explicitMode ? 'Document template: Executive Résumé' : 'Document template: ATS Resume')
     await expect(page.getByText('A résumé for a data analyst.', { exact: true })).toBeVisible()
     if (explicitMode) await expect(page.locator('a[download]')).toHaveCount(1)
     for (const extension of explicitMode ? ['docx'] : ['pdf', 'docx']) {
@@ -253,6 +254,17 @@ export async function createDocxBlob(...args) {
       await expect(link).toBeVisible()
       const [download] = await Promise.all([page.waitForEvent('download'), link.click()])
       await download.saveAs(testInfo.outputPath(name))
+    }
+    if (!explicitMode) {
+      await page.getByRole('button', { name: 'Edit draft for mira-rao.pdf' }).click()
+      const studio = page.getByRole('dialog', { name: 'Document Studio' })
+      await studio.getByLabel('PDF and Word template').selectOption('resume-modern')
+      const [modernPdf] = await Promise.all([
+        page.waitForEvent('download'),
+        studio.getByRole('button', { name: 'Download revised file' }).click(),
+      ])
+      await modernPdf.saveAs(testInfo.outputPath('mira-rao-modern.pdf'))
+      expect(modelCalls).toBe(1)
     }
   })
 }

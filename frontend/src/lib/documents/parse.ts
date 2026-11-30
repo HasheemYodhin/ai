@@ -8,6 +8,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
 import type { PhrasingContent, RootContent } from 'mdast'
+import { RESUME_SECTIONS } from './templates'
 
 export interface Inline {
   text: string
@@ -267,9 +268,6 @@ function plainResumeBlocks(blocks: Block[]): Block[] {
   })
 }
 
-const RESUME_SECTIONS = [
-  'SUMMARY', 'SKILLS', 'WORK EXPERIENCE', 'EDUCATION', 'CERTIFICATIONS', 'PROJECTS',
-] as const
 type ResumeSection = typeof RESUME_SECTIONS[number] | 'CONTACT'
 
 const RESUME_SECTION_NAMES: Record<string, ResumeSection> = {
@@ -351,7 +349,7 @@ function resumeContact(block: Block): Block[] {
 }
 
 /** Convert common résumé headings to fixed sections without inventing or dropping facts. */
-export function normalizeResumeDocument(parsed: ParsedDocument): ParsedDocument {
+export function normalizeResumeDocument(parsed: ParsedDocument, order: readonly (typeof RESUME_SECTIONS[number])[] = RESUME_SECTIONS): ParsedDocument {
   const sections = new Map<ResumeSection, Block[]>()
   const other: Block[] = []
   let current: Block[] = []
@@ -371,7 +369,7 @@ export function normalizeResumeDocument(parsed: ParsedDocument): ParsedDocument 
   }
 
   const blocks: Block[] = (sections.get('CONTACT') ?? []).flatMap(resumeContact)
-  for (const section of RESUME_SECTIONS) {
+  for (const section of order) {
     const content = sections.get(section)
     if (content?.length) {
       blocks.push({ type: 'heading', level: 1, inlines: [{ text: section }] },

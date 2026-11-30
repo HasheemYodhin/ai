@@ -4,7 +4,7 @@
  * true bullet and numbered lists, shaded tables with a repeating header row,
  * code blocks, and "Page X of Y" in the footer.
  */
-import { DOCUMENT_TEMPLATES, type DocumentTemplate } from './templates'
+import { DOCUMENT_TEMPLATES, resumeLayout, type DocumentTemplate } from './templates'
 import { inlinesToText, parseDocument, normalizeResumeDocument, type Block, type DocumentSource, type Inline, type ParsedDocument } from './parse'
 
 type Docx = typeof import('docx')
@@ -205,15 +205,16 @@ function renderList(docx: Docx, block: Extract<Block, { type: 'list' }>, context
 export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTitle = '', template: DocumentTemplate = 'professional') {
   const { Document, Paragraph, Footer, AlignmentType, BorderStyle, HeadingLevel, LevelFormat, PageNumber, TextRun } = docx
   const { heading: headingColor, accent, tableHeader, titleSize } = DOCUMENT_TEMPLATES[template]
-  const resume = template === 'resume'
+  const resume = resumeLayout(template)
+  const font = resume?.serif ? 'Times New Roman' : BODY_FONT
   const colors: typeof COLORS = {
     ...COLORS,
-    ...(resume ? { ink: '111111', muted: '111111', link: '111111' } : {}),
+    ...(resume ? { ink: '111111', muted: '111111', link: headingColor } : {}),
     heading: headingColor, accent, tableHeader,
   }
   const context: Context = { orderedInstance: 0, colors }
 
-  const document = resume ? normalizeResumeDocument(parsed) : parsed
+  const document = resume ? normalizeResumeDocument(parsed, resume.order) : parsed
   const children: Child[] = []
   if (document.title) {
     children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun(document.title)] }))
@@ -239,8 +240,13 @@ export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTi
 
   const heading = (id: string, name: string, size: number, before: number, after: number, outline: number, color = colors.heading) => ({
     id, name, basedOn: 'Normal', next: 'Normal', quickFormat: true,
-    run: { size, bold: true, color, font: BODY_FONT },
-    paragraph: { spacing: { before, after }, keepNext: true, keepLines: true, outlineLevel: outline },
+    run: { size, bold: true, color, font },
+    paragraph: {
+      spacing: { before, after }, keepNext: true, keepLines: true, outlineLevel: outline,
+      border: outline === 0 && resume?.sectionRule
+        ? { bottom: { style: BorderStyle.SINGLE, size: 4, color: colors.accent, space: 2 } }
+        : undefined,
+    },
   })
 
   return new Document({
@@ -249,17 +255,18 @@ export function buildDocxDocument(docx: Docx, parsed: ParsedDocument, fallbackTi
     styles: {
       default: {
         document: {
-          run: { font: BODY_FONT, size: 22, color: colors.ink },
+          run: { font, size: 22, color: colors.ink },
           paragraph: { spacing: { after: resume ? 120 : 140, line: resume ? 276 : 288 } },
         },
       },
       paragraphStyles: [
         {
           id: 'Title', name: 'Title', basedOn: 'Normal', next: 'Normal', quickFormat: true,
-          run: { size: titleSize * 2, bold: true, color: template === 'professional' ? '111827' : headingColor, font: BODY_FONT },
+          run: { size: titleSize * 2, bold: true, color: template === 'professional' ? '111827' : headingColor, font },
           paragraph: {
             spacing: { after: resume ? 120 : 280 },
-            keepNext: resume || undefined,
+            keepNext: Boolean(resume) || undefined,
+            alignment: resume?.centeredTitle ? AlignmentType.CENTER : undefined,
             border: resume || template === 'minimal' ? undefined : { bottom: { style: BorderStyle.SINGLE, size: 12, color: colors.accent, space: 8 } },
           },
         },

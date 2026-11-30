@@ -3,10 +3,11 @@ import { createPortal } from 'react-dom'
 import { Download, X } from 'lucide-react'
 import { useDialogFocus } from '@/hooks/useDialogFocus'
 import { DOCUMENT_FORMAT_LABELS, downloadDocument, type DocumentFormat } from '@/lib/download'
-import { DOCUMENT_TEMPLATES, normalizeDocumentTemplate } from '@/lib/documents/templates'
+import { DOCUMENT_TEMPLATES, normalizeDocumentTemplate, resumeLayout } from '@/lib/documents/templates'
 import type { DocumentDraft } from '@/types'
 
 const formats = Object.keys(DOCUMENT_FORMAT_LABELS) as DocumentFormat[]
+const templates = Object.entries(DOCUMENT_TEMPLATES)
 const control = 'rounded-lg border border-border bg-surface px-3 py-2 text-base dark:border-border-dark dark:bg-surface-dark sm:text-sm'
 const action = `${control} hover:border-accent disabled:opacity-50`
 
@@ -81,7 +82,12 @@ export function DocumentStudio({ original, initialDraft, baseName, preferredForm
               PDF and Word template
               <select className={`${control} disabled:opacity-50`} value={draft.template} disabled={!usesTemplate || exporting}
                 onChange={event => setDraft(previous => ({ ...previous, template: normalizeDocumentTemplate(event.target.value) }))}>
-                {Object.entries(DOCUMENT_TEMPLATES).map(([value, template]) => <option key={value} value={value}>{template.label}</option>)}
+                <optgroup label="Documents">
+                  {templates.filter(([value]) => !resumeLayout(value)).map(([value, template]) => <option key={value} value={value}>{template.label}</option>)}
+                </optgroup>
+                <optgroup label="Résumés">
+                  {templates.filter(([value]) => resumeLayout(value)).map(([value, template]) => <option key={value} value={value}>{template.label}</option>)}
+                </optgroup>
               </select>
             </label>
             <button type="button" className={action} aria-pressed={showOriginal} onClick={() => setShowOriginal(value => !value)}>
