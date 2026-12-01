@@ -1,3 +1,12 @@
+export function modelReadiness(model: Pick<ModelInfo, 'readiness' | 'has_key'>): string {
+  switch (model.readiness) {
+    case 'ready': return 'Ready'
+    case 'temporarily_unavailable': return 'Temporarily unavailable'
+    case 'setup_required': return 'Setup required'
+    default: return model.has_key ? 'Configured' : 'Setup required'
+  }
+}
+
 import type { ModelInfo, EffortTier } from '@/types'
 
 export const FLUX_IMAGE_MODEL = 'black-forest-labs/flux.1-dev'

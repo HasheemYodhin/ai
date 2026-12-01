@@ -330,6 +330,7 @@ export function InputArea({
   const connectorName = mode.kind === 'agent' && mode.label.startsWith('Connector: ')
     ? mode.label.slice('Connector: '.length).trim()
     : null
+  const activeProject = projects?.find(project => project.id === currentProjectId)
   const modeChip = mode.kind === 'image'
     ? { icon: Wand2, label: 'Create an image', placeholder: 'Describe the image to generate…' }
     : mode.kind === 'agent'
@@ -344,6 +345,9 @@ export function InputArea({
   return (
     <div className="bg-transparent">
       <div className="max-w-3xl mx-auto px-1 pt-2 pb-4 sm:px-4">
+        {activeProject && (
+          <p className="mb-2 text-xs font-medium text-text-secondary dark:text-text-dark-secondary">Project · {activeProject.name}</p>
+        )}
         {modeChip && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent/10 text-accent text-xs font-medium">

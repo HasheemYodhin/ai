@@ -18,6 +18,9 @@ test('the daily new words quick start creates a timezone-aware schedule and show
       return route.fulfill({ json: { id: 'u1', name: 'Test User', email: 'user@example.com', role: 'admin', createdAt: 0, updatedAt: 0 } })
     }
     if (url.includes('/v1/agent/models')) return route.fulfill({ json: { models, current: 'm-1', effort: 'medium' } })
+    if (url.endsWith('/scheduled-skills/next-run')) {
+      return route.fulfill({ json: { nextRunAt: Date.parse('2026-12-01T02:30:00Z') } })
+    }
     if (url.includes('/scheduled-skills/runs')) {
       // The run finishes on the server a few seconds after it starts.
       runs = runs.map(item => item.status !== 'completed' && Date.now() - startedAt > 3000
@@ -46,6 +49,7 @@ test('the daily new words quick start creates a timezone-aware schedule and show
   await page.getByRole('button', { name: 'Use this template' }).click()
   await expect(page.getByLabel('Time of day')).toHaveValue('08:00')
   await page.getByRole('textbox', { name: 'Schedule time zone' }).fill('Asia/Kolkata')
+  await expect(page.getByRole('status').filter({ hasText: /Next run/ })).toContainText(/8:00 AM.*Asia\/Kolkata/)
   await page.getByRole('button', { name: 'Create schedule' }).click()
 
   await expect.poll(() => created.timeOfDay).toBe('08:00')
@@ -56,5 +60,8 @@ test('the daily new words quick start creates a timezone-aware schedule and show
 
   await page.getByRole('button', { name: /Run now/ }).click()
   await expect(page.getByText(/Working on it/)).toBeVisible()
-  await expect(page.getByText('ephemeral')).toBeVisible({ timeout: 12_000 })
+  const completedRun = page.getByRole('button', { name: /Daily new English words.*completed/ })
+  await expect(completedRun).toBeVisible({ timeout: 12_000 })
+  if ((await completedRun.getAttribute('aria-expanded')) === 'false') await completedRun.click()
+  await expect(page.getByText('ephemeral')).toBeVisible()
 })

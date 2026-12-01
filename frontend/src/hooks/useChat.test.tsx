@@ -90,6 +90,51 @@ describe('useChat multi-conversation execution', () => {
     }
   })
 
+  it('stops a stalled reply and retries with the original prompt, context, and user message', async () => {
+    vi.useFakeTimers()
+    try {
+      const chat = vi.spyOn(apiClient, 'chat')
+        .mockImplementationOnce((_messages, options) => new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+        }))
+        .mockResolvedValueOnce('Replacement answer')
+      const { result } = renderHook(() => useChat({ activeConversationId: 'chat' }), { wrapper })
+      act(() => result.current.setMessages([
+        { id: 'earlier-user', role: 'user', content: 'Earlier question', timestamp: 1 },
+        { id: 'earlier-assistant', role: 'assistant', content: 'Earlier answer', timestamp: 2 },
+      ]))
+      act(() => { void result.current.sendMessage('Current question', undefined, { systemPromptOverride: 'Project instructions' }) })
+      const userId = result.current.messages[2].id
+      const replyId = result.current.messages[3].id
+      expect(result.current.messages[3].replyState).toBe('waiting')
+      act(() => vi.advanceTimersByTime(45_000))
+      expect(result.current.messages[3].replyState).toBe('stalled')
+      await act(async () => { await result.current.regenerate(replyId, { model: 'alternate' }) })
+      expect(chat.mock.calls[0][1]?.signal?.aborted).toBe(true)
+      expect(chat.mock.calls[1][1]?.model).toBe('alternate')
+      expect(chat.mock.calls[1][0].map(message => message.content).slice(1)).toEqual([
+        'Earlier question', 'Earlier answer', 'Current question',
+      ])
+      expect(chat.mock.calls[1][0][0].content).toContain('Project instructions')
+      expect(result.current.messages).toHaveLength(4)
+      expect(result.current.messages[2].id).toBe(userId)
+      expect(result.current.messages[3].content).toBe('Replacement answer')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('marks a reply stopped even when it never received text', async () => {
+    const pending = deferred<string>()
+    vi.spyOn(apiClient, 'chat').mockReturnValueOnce(pending.promise)
+    const { result } = renderHook(() => useChat({ activeConversationId: 'chat' }), { wrapper })
+    let run!: Promise<void>
+    act(() => { run = result.current.sendMessage('Hello', undefined, { systemPromptOverride: 'Instructions' }) })
+    act(() => result.current.stopGeneration())
+    await act(async () => { pending.resolve('Late answer'); await run })
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.messages[1]).toMatchObject({ replyState: 'stopped', content: '' })
+    expect(result.current.messages[1].recoveryRequestId).toBeUndefined()
+  })
+
   it('retries an old FLUX error on the image endpoint using the original prompt', async () => {
     const chat = vi.spyOn(apiClient, 'chat')
     const image = vi.spyOn(apiClient, 'generateImages').mockResolvedValue(['data:image/png;base64,example'])

@@ -17,7 +17,7 @@ from dabba.platform.postgres import (
     database_url,
     initialize_postgres_conversations,
 )
-from dabba.platform.services import IdentityService
+from dabba.platform.services import IdentityService, TaskOrchestrator
 
 DB_PATH = get_platform_data_dir() / "conversations.db"
 
@@ -265,6 +265,21 @@ def create_conversations_router() -> APIRouter:
             else None
         )
         return {"status": task["status"], "result": result}
+
+    @router.post("/conversations/recovery/cancel")
+    def cancel_reply(
+        request_id: str = Query(min_length=1, max_length=128),
+        user: Dict[str, Any] = Depends(authenticated_user),
+    ):
+        store = get_platform_store()
+        task = store.fetchone(
+            "SELECT id FROM tasks WHERE user_id=? AND idempotency_key=? AND kind='chat'",
+            (user["id"], request_id),
+        )
+        if task is None:
+            raise HTTPException(status_code=404, detail="No reply was found.")
+        cancelled = TaskOrchestrator(store).cancel(task["id"])
+        return {"status": cancelled["status"]}
 
     @router.put("/conversations/{chat_id}/saved/{message_id}", status_code=204)
     def save_message(

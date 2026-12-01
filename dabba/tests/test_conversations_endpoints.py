@@ -147,6 +147,24 @@ def test_chat_bookmarks_shared_snapshots_and_reply_recovery(client):
     assert client.get("/v1/conversations/saved", headers=owner).json() == {"items": []}
 
 
+def test_stop_reply_updates_durable_task_and_is_account_scoped(client):
+    from dabba.platform.services import TaskOrchestrator
+
+    user_id, owner = _signup(client, "stop-reply@example.com")
+    _, other = _signup(client, "other-stop-reply@example.com")
+    tasks = TaskOrchestrator()
+    task = tasks.create("chat", {}, user_id=user_id, idempotency_key="stop-me")
+    tasks.transition(task["id"], "running")
+
+    path = "/v1/conversations/recovery/cancel?request_id=stop-me"
+    assert client.post(path, headers=other).status_code == 404
+    assert client.post(path, headers=owner).json() == {"status": "cancelled"}
+    assert tasks.get(task["id"])["status"] == "cancelled"
+    assert client.get(
+        "/v1/conversations/recovery?request_id=stop-me", headers=owner
+    ).json() == {"status": "cancelled", "result": None}
+
+
 def test_get_one_conversation_only_for_its_owner(client):
     owner_id, owner_headers = _signup(client, "owner@example.com")
     _, other_headers = _signup(client, "other@example.com")

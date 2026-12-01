@@ -518,7 +518,7 @@ function ChatApp() {
         {isAdmin && view === 'cowork' && <div className="flex-1 min-h-0"><CoworkWorkspace /></div>}
         {isAdmin && view === 'scheduled-skills' && <div className="flex-1 min-h-0"><ScheduledSkillsPage /></div>}
         {view === 'tasks' && <div className="flex-1 min-h-0"><TaskCenterPage /></div>}
-        {view === 'agents' && <div className="flex-1 min-h-0"><AgentsPage /></div>}
+        {view === 'agents' && <div className="flex-1 min-h-0"><AgentsPage onStartChat={() => { handleNewChat(); setView('chat') }} onCreateAgent={isAdmin ? () => setView('subagents') : undefined} /></div>}
         {isAdmin && view === 'tools' && <div className="flex-1 min-h-0"><ToolsPage /></div>}
         {isAdmin && view === 'connectors' && <div className="flex-1 min-h-0"><ConnectorsPage onOpenSkills={() => setView('skills')} /></div>}
         {view === 'skills' && <div className="flex-1 min-h-0"><SkillsPage /></div>}
@@ -603,11 +603,11 @@ function AuthGate() {
 export default function App() {
   return (
     <ThemeProvider>
-      <SettingsProvider>
-        <AuthProvider>
+      <AuthProvider>
+        <SettingsProvider>
           <AuthGate />
-        </AuthProvider>
-      </SettingsProvider>
+        </SettingsProvider>
+      </AuthProvider>
     </ThemeProvider>
   )
 }

@@ -33,6 +33,7 @@ from dabba.platform import (
     VerificationService,
     WorktreeService,
 )
+from dabba.platform.core import utc_ms
 from dabba.platform.provider_gateway import ProviderGateway
 from dabba.platform.skill_import import (
     SkillImportError,
@@ -349,7 +350,7 @@ def _bearer(authorization: Optional[str]) -> str:
     return authorization.split(" ", 1)[1].strip()
 
 
-def create_platform_router() -> APIRouter:
+def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
     router = APIRouter(prefix="/v1/platform", tags=["platform"])
     tasks = TaskOrchestrator()
     approvals = ApprovalService()
@@ -450,9 +451,10 @@ def create_platform_router() -> APIRouter:
         )
         if run["mode"] == "safe":
             from dabba.api.agent_endpoints import _get_agent_proxy
+            from dabba.api.chat_endpoints import _generate_response
 
-            proxy = _get_agent_proxy()
-            response = proxy._get_provider_registry().chat(
+            model = selected_model or _get_agent_proxy().cli_config.default_model
+            response = _generate_response(
                 [
                     {
                         "role": "system",
@@ -460,8 +462,9 @@ def create_platform_router() -> APIRouter:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                model=selected_model,
-                effort=selected_effort,
+                model_engine,
+                model,
+                selected_effort,
             )
             if str(response).lower().startswith(("i encountered an error", "error:")):
                 raise RuntimeError(str(response))
@@ -769,17 +772,19 @@ def create_platform_router() -> APIRouter:
 
     def execute_skill(instructions: str, model: Optional[str] = None) -> str:
         from dabba.api.agent_endpoints import _get_agent_proxy
+        from dabba.api.chat_endpoints import _generate_response
 
-        proxy = _get_agent_proxy()
-        return proxy._get_provider_registry().chat(
-            model=model or None,
-            messages=[
+        selected = model or _get_agent_proxy().cli_config.default_model
+        return _generate_response(
+            [
                 {"role": "system", "content": instructions},
                 {
                     "role": "user",
                     "content": "Run this scheduled skill now and return its result.",
                 },
             ],
+            model_engine,
+            selected,
         )
 
     async def scheduler_loop() -> None:
@@ -1403,6 +1408,47 @@ def create_platform_router() -> APIRouter:
         user = current_user(authorization)
         return {"schedules": scheduled_skills.list(user["id"])}
 
+    @router.post("/scheduled-skills/next-run")
+    async def preview_scheduled_skill_time(
+        body: ScheduledSkillCreateRequest,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        current_user(authorization)
+        try:
+            scheduled_skills._validate(
+                body.name, body.instructions, body.cadence, body.intervalMinutes,
+                body.timeOfDay, body.weekdays,
+            )
+            scheduled_skills._time_zone(body.timeZone)
+            return {"nextRunAt": scheduled_skills._next_run(
+                body.cadence, utc_ms(), body.intervalMinutes,
+                body.timeOfDay, body.weekdays, body.timeZone,
+            )}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/scheduled-skills/preview")
+    async def preview_scheduled_skill(
+        body: ScheduledSkillCreateRequest,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        user = current_user(authorization)
+        if not body.instructions.strip():
+            raise HTTPException(status_code=400, detail="Enter instructions to run a preview.")
+        prompt = scheduled_skills.prompt_with_context(
+            {"instructions": body.instructions.strip()}, user["id"]
+        )
+        try:
+            content = await asyncio.to_thread(execute_skill, prompt, body.model)
+        except Exception as exc:
+            from dabba.platform.provider_gateway import normalize_provider_error
+
+            failure = normalize_provider_error(exc, model=body.model)
+            raise HTTPException(status_code=502, detail=str(failure)) from exc
+        if not content.strip():
+            raise HTTPException(status_code=502, detail="The model returned an empty preview.")
+        return {"content": content}
+
     @router.post("/scheduled-skills", status_code=201)
     async def create_scheduled_skill(
         body: ScheduledSkillCreateRequest,
@@ -1568,6 +1614,12 @@ def create_platform_router() -> APIRouter:
             idempotency_key=body.idempotencyKey,
         )
 
+    def with_task_title(task: Dict[str, Any]) -> Dict[str, Any]:
+        if task["kind"] == "cowork_agent" and not task["request"].get("title"):
+            title = cowork.task_title(task["id"], task["userId"])
+            task["request"]["title"] = title or "Cowork assignment"
+        return task
+
     @router.get("/tasks")
     async def list_tasks(
         status: Optional[str] = None,
@@ -1575,7 +1627,8 @@ def create_platform_router() -> APIRouter:
         authorization: Optional[str] = Header(default=None),
     ):
         user = current_user(authorization)
-        return {"tasks": tasks.list(user_id=user["id"], status=status, limit=limit)}
+        rows = tasks.list(user_id=user["id"], status=status, limit=limit)
+        return {"tasks": [with_task_title(task) for task in rows]}
 
     @router.get("/tasks/{task_id}")
     async def get_task(
@@ -1588,7 +1641,7 @@ def create_platform_router() -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         if task["userId"] != user["id"]:
             raise HTTPException(status_code=404, detail="Task not found")
-        return task
+        return with_task_title(task)
 
     @router.get("/tasks/{task_id}/events")
     async def task_events(
@@ -1622,7 +1675,9 @@ def create_platform_router() -> APIRouter:
     async def cancel_task(
         task_id: str, authorization: Optional[str] = Header(default=None)
     ):
-        await get_task(task_id, authorization)
+        task = await get_task(task_id, authorization)
+        if task["kind"] == "cowork_agent":
+            return with_task_title(cowork.cancel_task(task_id, task["userId"]))
         return tasks.cancel(task_id)
 
     @router.post("/tasks/{task_id}/resume")

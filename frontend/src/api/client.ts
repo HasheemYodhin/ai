@@ -296,6 +296,10 @@ export class ApiClient {
     return response.json()
   }
 
+  cancelChatReply(requestId: string): Promise<{ status: string }> {
+    return this.chatToolsRequest(`/recovery/cancel?request_id=${encodeURIComponent(requestId)}`, { method: 'POST' })
+  }
+
   recoverChatReply(requestId: string): Promise<{
     status: string
     result: { content: string; model: string; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } } | null
@@ -479,9 +483,9 @@ export class ApiClient {
     this.invalidateReadCache('skills')
   }
 
-  async matchSkill(message: string): Promise<Skill | null> {
+  async matchSkill(message: string, signal?: AbortSignal): Promise<Skill | null> {
     const data = await this.platformRequest<{ skill: Skill | null }>('/skills/match', {
-      method: 'POST', body: JSON.stringify({ message }),
+      method: 'POST', signal, body: JSON.stringify({ message }),
     })
     return data.skill
   }
@@ -524,6 +528,14 @@ export class ApiClient {
   async listScheduledSkills(): Promise<ScheduledSkill[]> {
     const data = await this.platformRequest<{ schedules: ScheduledSkill[] }>('/scheduled-skills')
     return data.schedules
+  }
+
+  previewScheduledSkill(input: Pick<ScheduledSkill, 'name' | 'skillName' | 'instructions' | 'model'>): Promise<{ content: string }> {
+    return this.platformRequest('/scheduled-skills/preview', { method: 'POST', body: JSON.stringify(input) })
+  }
+
+  previewScheduledSkillTime(input: Omit<ScheduledSkill, 'id' | 'createdAt' | 'updatedAt' | 'lastRunAt' | 'lastStatus'>): Promise<{ nextRunAt: number }> {
+    return this.platformRequest('/scheduled-skills/next-run', { method: 'POST', body: JSON.stringify(input) })
   }
 
   createScheduledSkill(input: Omit<ScheduledSkill, 'id' | 'createdAt' | 'updatedAt' | 'lastRunAt' | 'lastStatus'>): Promise<ScheduledSkill> {
@@ -1171,7 +1183,9 @@ export class ApiClient {
     })
 
     if (!response.ok) {
-      throw await responseError(response, `Dabba chat failed (HTTP ${response.status}). Please try again.`)
+      const error = await responseError(response, `Dabba chat failed (HTTP ${response.status}). Please try again.`)
+      if (response.status === 409 && error.message === 'Reply stopped') throw new DOMException('Reply stopped', 'AbortError')
+      throw error
     }
 
     const data: ChatCompletionResponse = await response.json()
@@ -1225,7 +1239,7 @@ export class ApiClient {
           }
 
           let parsed: {
-            error?: { message?: string }
+            error?: { message?: string; code?: string }
             choices?: Array<{ delta?: { content?: string; reasoning_content?: string }; finish_reason?: 'stop' | 'length' | null }>
             usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
           }
@@ -1236,6 +1250,7 @@ export class ApiClient {
             continue
           }
           if (parsed.error) {
+            if (parsed.error.code === 'reply_stopped') throw new DOMException('Reply stopped', 'AbortError')
             throw new TerminalChatError(parsed.error.message ?? 'The model provider could not complete this request.')
           }
           const delta = parsed.choices?.[0]?.delta?.content ?? ''

@@ -630,6 +630,34 @@ def test_cowork_prevents_duplicate_active_runs_and_can_cancel(store):
     )
 
 
+def test_cowork_task_center_cancellation_updates_run_and_allows_next_dispatch(store):
+    user_id = IdentityService(store).signup(
+        "Demo", "cowork-demo@example.com", "a-secure-password"
+    )["id"]
+    cowork = CoworkService(store)
+    item = cowork.create(user_id, "Weekly report", description="Summarize the notes")
+    run = cowork.dispatch(item["id"], user_id)
+
+    task = cowork.cancel_task(run["taskId"], user_id)
+    assert task["status"] == cowork.get_run(run["id"], user_id)["status"] == "cancelled"
+    assert cowork.get(item["id"], user_id)["status"] == "planned"
+
+    new_run = cowork.dispatch(item["id"], user_id)
+    assert cowork.cancel_task(run["taskId"], user_id)["status"] == "cancelled"
+    assert cowork.get(item["id"], user_id)["status"] == "in_progress"
+    completed = cowork.execute(new_run["id"], user_id, lambda *_: "Report ready")
+    assert completed["status"] == cowork.tasks.get(new_run["taskId"])["status"] == "completed"
+    assert cowork.cancel_task(new_run["taskId"], user_id)["status"] == "completed"
+
+    def fail(*_):
+        raise RuntimeError("Provider timed out")
+
+    failed_run = cowork.dispatch(item["id"], user_id)
+    failed = cowork.execute(failed_run["id"], user_id, fail)
+    assert failed["status"] == cowork.tasks.get(failed_run["taskId"])["status"] == "failed"
+    assert failed["error"] == "Provider timed out"
+
+
 def test_cowork_releases_runs_orphaned_by_server_restart(store):
     identity = IdentityService(store)
     user = identity.signup(

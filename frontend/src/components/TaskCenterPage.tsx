@@ -13,6 +13,7 @@ const statusTone: Record<PlatformTask['status'], string> = {
 
 export function TaskCenterPage() {
   const [tasks, setTasks] = useState<PlatformTask[]>([])
+  const [openResult, setOpenResult] = useState<string | null>(null)
   const [error, setError] = useState('')
   const refresh = useCallback(async () => {
     setError('')
@@ -40,13 +41,15 @@ export function TaskCenterPage() {
       <div className="overflow-hidden rounded-2xl border border-border dark:border-border-dark">
         {tasks.map(task => <article key={task.id} className="border-b border-border p-4 last:border-0 dark:border-border-dark">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="min-w-0 flex-1"><h2 className="truncate text-xs font-semibold capitalize text-text-primary dark:text-text-dark-primary">{task.kind.replace(/_/g, ' ')}</h2><p className="mt-1 text-[10px] text-text-tertiary">{task.currentStep || new Date(task.createdAt).toLocaleString()} · {task.id}</p></div>
+            <div className="min-w-0 flex-1"><h2 className="truncate text-xs font-semibold capitalize text-text-primary dark:text-text-dark-primary">{typeof task.request.title === 'string' && task.request.title.trim() ? task.request.title : task.kind === 'cowork_agent' ? 'Cowork assignment' : task.kind.replace(/_/g, ' ')}</h2><p className="mt-1 text-[10px] text-text-tertiary">{task.currentStep || new Date(task.createdAt).toLocaleString()}</p></div>
             <span className={cn('rounded-full px-2 py-1 text-[9px] font-semibold uppercase', statusTone[task.status])}>{task.status.replace(/_/g, ' ')}</span>
             {['queued', 'planning', 'running', 'waiting_for_approval', 'retrying'].includes(task.status) && <button onClick={() => void cancel(task)} className="rounded-lg p-1.5 text-text-tertiary hover:bg-red-500/10 hover:text-red-500" title="Cancel"><Ban className="h-3.5 w-3.5" /></button>}
-            {['failed', 'cancelled'].includes(task.status) && <button onClick={() => void resume(task)} className="rounded-lg p-1.5 text-text-tertiary hover:bg-accent/10 hover:text-accent" title="Retry"><RotateCcw className="h-3.5 w-3.5" /></button>}
+            {task.kind === 'cowork_agent' && ['completed', 'failed', 'cancelled'].includes(task.status) && <button type="button" aria-expanded={openResult === task.id} onClick={() => setOpenResult(openResult === task.id ? null : task.id)} className="rounded-lg border border-border px-2 py-1 text-xs text-accent dark:border-border-dark">{openResult === task.id ? 'Close result' : 'Open result'}</button>}
+            {!['cowork_agent', 'chat'].includes(task.kind) && ['failed', 'cancelled'].includes(task.status) && <button onClick={() => void resume(task)} className="rounded-lg p-1.5 text-text-tertiary hover:bg-accent/10 hover:text-accent" title="Retry"><RotateCcw className="h-3.5 w-3.5" /></button>}
           </div>
           {task.status === 'running' && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-tertiary dark:bg-surface-dark-tertiary"><div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.max(3, task.progress * 100)}%` }} /></div>}
-          {task.error?.message && <p className="mt-2 text-[11px] text-red-500">{task.error.message}</p>}
+          {openResult === task.id && <p className="mt-3 whitespace-pre-wrap break-words text-xs">{typeof task.result?.content === 'string' ? task.result.content : task.error?.message || 'No result was saved for this run.'}</p>}
+          {openResult !== task.id && task.error?.message && <p className="mt-2 text-[11px] text-red-500">{task.error.message}</p>}
         </article>)}
         {!tasks.length && <div className="p-14 text-center text-xs text-text-tertiary">No durable tasks yet.</div>}
       </div>

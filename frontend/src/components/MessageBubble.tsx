@@ -107,6 +107,8 @@ function DocumentProgressLog({ request, progress, isStreaming, onRetry }: {
 export const MessageBubble = memo(function MessageBubble({ message, isStreaming, onRevealChange, onEdit, onRegenerate, saved, onSave, onBranch, onRecover, onRetryDocument, onSaveDocumentDraft, onSourceJump }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const isError = message.error
+  const abandonedReply = !isStreaming && (message.replyState === 'waiting' || message.replyState === 'stalled')
+  const canRetry = isError || abandonedReply || message.replyState === 'stopped'
   const hasFiles = Boolean(message.generatedFiles?.length)
   const isDocument = Boolean(message.documentRequest || hasFiles)
   const [copied, setCopied] = useState(false)
@@ -601,13 +603,16 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
             </ul>
           </details>
         )}
-        {!writing && (onRecover || (!isUser && isError && onRegenerate)) && (
+        {!isUser && message.replyState && <p role="status" className="mt-2 text-xs text-text-tertiary">{abandonedReply ? 'Reply interrupted' : { waiting: 'Waiting for the model', stalled: 'The model is taking longer than expected.', stopped: 'Reply stopped', failed: 'Reply failed' }[message.replyState]}</p>}
+        {!isUser && message.replyState === 'stalled' && writing && onRegenerate && <RegenerateMenu retry retryFromModel={message.model} onRegenerate={overrides => onRegenerate(message.id, overrides)} />}
+        {!writing && (onRecover || (!isUser && canRetry && onRegenerate)) && (
           <div className="mt-2 flex flex-wrap gap-2">
             {onRecover && (
               <button type="button" className="rounded-lg border border-border px-2 py-1 text-xs text-accent dark:border-border-dark" onClick={onRecover}>
                 Recover reply
               </button>
             )}
+            {!isUser && canRetry && !message.agentActivity && onRegenerate && <RegenerateMenu retry retryFromModel={message.model} onRegenerate={overrides => onRegenerate(message.id, overrides)} />}
             {!isUser && isError && onRegenerate && (
               <button type="button" className="rounded-lg border border-border px-2 py-1 text-xs text-accent dark:border-border-dark" onClick={() => onRegenerate(message.id)}>
                 Retry
@@ -666,7 +671,7 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                   <Pencil className="w-3 h-3" />
                 </button>
               )}
-              {!isUser && !isError && onRegenerate && (
+              {!isUser && !canRetry && onRegenerate && (
                 <RegenerateMenu onRegenerate={(overrides) => onRegenerate(message.id, overrides)} />
               )}
               {!isUser && !isError && !hasFiles && message.content && (

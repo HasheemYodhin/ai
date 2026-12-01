@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useMemo, useCallback, useLayoutEffect } fr
 import { ChevronDown, Check, Search, KeyRound, RefreshCw, Loader2 } from 'lucide-react'
 import { useSettings } from '@/hooks/useSettings'
 import { useModels } from '@/hooks/useModels'
-import { EFFORT_TIERS, providerLabel, rememberModelNames, modelDisplayName, formatContextWindow } from '@/lib/models'
+import { EFFORT_TIERS, providerLabel, rememberModelNames, modelDisplayName, formatContextWindow, modelReadiness } from '@/lib/models'
 import { ApiKeyPromptModal } from './ApiKeyPromptModal'
 import { TierStack } from './TierStack'
 import type { ModelInfo } from '@/types'
@@ -246,7 +246,7 @@ export function ModelSwitcher({ placement = 'down' }: { placement?: 'down' | 'up
                             {!model.has_key && <KeyRound className="w-3 h-3 text-text-tertiary flex-shrink-0" strokeWidth={1.5} />}
                           </div>
                           <p className="text-xs text-text-tertiary dark:text-text-dark-tertiary truncate">
-                            {model.description}
+                            {modelReadiness(model)} · {model.description}
                           </p>
                           <p className="text-xs text-text-tertiary dark:text-text-dark-tertiary">
                             {[

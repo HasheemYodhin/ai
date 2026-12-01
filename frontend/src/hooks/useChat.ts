@@ -199,6 +199,8 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
   const conversationMessagesRef = useRef<Map<string, Message[]>>(new Map())
   const documentRetriesRef = useRef(new Set<string>())
   const { models } = useModels()
+  const replyRequestRef = useRef(new Map<string, string>())
+  const replyFinishedRef = useRef(new Map<string, Promise<void>>())
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map())
   const onConversationUpdateRef = useRef(onConversationUpdate)
   const approvalResolverRef = useRef<((approved: boolean) => void) | null>(null)
@@ -305,14 +307,15 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
 
   const stopGeneration = useCallback(() => {
     respondToApproval(false)
+    respondToPlanApproval(false)
     const target = activeConversationRef.current
     const controller = target ? abortControllersRef.current.get(target) : undefined
     if (controller && target) {
+      const requestId = replyRequestRef.current.get(target)
       controller.abort()
-      abortControllersRef.current.delete(target)
-      setConversationRunning(target, false)
+      if (requestId && replyFinishedRef.current.has(target)) void apiClient.cancelChatReply(requestId).catch(() => undefined)
     }
-  }, [respondToApproval, setConversationRunning])
+  }, [respondToApproval, respondToPlanApproval])
 
   const runImageCompletion = useCallback(async (prompt: string, assistantId: string, conversationId: string, model?: string) => {
     setError(null)
@@ -346,7 +349,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
   const runCompletion = useCallback(async (
     historyMessages: Message[],
     assistantId: string,
-    overrides?: { model?: string; effort?: string; systemPromptOverride?: string; imageGeneration?: boolean; documentRequest?: DocumentRequest },
+    overrides?: { model?: string; effort?: string; systemPromptOverride?: string; imageGeneration?: boolean; documentRequest?: DocumentRequest; skillMatchText?: string },
     conversationId = activeConversationRef.current ?? '__draft__',
   ) => {
     const model = overrides?.model ?? settings.model
@@ -374,16 +377,24 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
 
     const abortController = new AbortController()
     abortControllersRef.current.set(conversationId, abortController)
+    let finishReply!: () => void
+    replyFinishedRef.current.set(conversationId, new Promise<void>(resolve => { finishReply = resolve }))
     const effort = overrides?.effort ?? settings.effort
     const systemPrompt = overrides?.systemPromptOverride ?? settings.systemPrompt
+    updateMessage(assistantId, { replyState: 'waiting', replySystemPrompt: systemPrompt, model }, conversationId)
+    let waitingTimer: ReturnType<typeof setTimeout> | undefined
+    const trackResponse = () => {
+      clearTimeout(waitingTimer)
+      waitingTimer = setTimeout(() => updateMessage(assistantId, { replyState: 'stalled' }, conversationId), 45_000)
+    }
+    trackResponse()
     const attachmentMessage = [...historyMessages].reverse().find(
       message => message.role === 'user' && message.documentAttachments?.length
     )
     const documentRequest = requestedDocument ?? (userMessage && documentRequestFor(userMessage.content, settings.documentTemplate, attachmentMessage?.documentAttachments))
     if (documentRequest) updateMessage(assistantId, { documentRequest, documentProgress: { stage: 'drafting', formats: {} } }, conversationId)
 
-    const apiMessages = [...historyMessages]
-    apiMessages.unshift({
+    const systemMessage: Message = {
       id: 'system-prompt',
       role: 'system',
       content: [
@@ -391,8 +402,9 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         documentRequest && documentTemplateInstruction(documentRequest.template),
         documentRequest && DOCUMENT_SUMMARY_INSTRUCTION,
       ].filter(Boolean).join('\n\n'),
-      timestamp: Date.now()
-    })
+      timestamp: Date.now(),
+    }
+    const apiMessages = [systemMessage, ...historyMessages]
 
     let lastUsage: Message['usage']
     let fullContent = ''
@@ -420,10 +432,20 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     }
 
     try {
+      if (overrides?.skillMatchText) {
+        const signal = AbortSignal.any([abortController.signal, AbortSignal.timeout(SKILL_MATCH_TIMEOUT_MS)])
+        const matched = await apiClient.matchSkill(overrides.skillMatchText, signal).catch(() => null)
+        abortController.signal.throwIfAborted()
+        if (matched) {
+          systemMessage.content = [matched.instructions, FILE_EXPORT_CAPABILITY].join('\n\n')
+          updateMessage(assistantId, { replySystemPrompt: matched.instructions }, conversationId)
+        }
+      }
       let responseModel = model
       const requestCompletion = async (requestModel: string) => {
         const requestId = `${assistantId}:${requestModel}`
         if (!conversationId.startsWith('__')) {
+          replyRequestRef.current.set(conversationId, requestId)
           updateMessage(assistantId, { recoveryRequestId: requestId, model: requestModel }, conversationId)
         }
         if (!settings.streaming) {
@@ -434,6 +456,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
             requestId,
           })
         }
+        let previousContent = ''
         return apiClient.chat(apiMessages, {
           signal: abortController.signal,
           ...chatParams,
@@ -441,6 +464,13 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
           requestId,
           onChunk: (chunk) => {
             if (chunk.usage) lastUsage = chunk.usage
+            if (chunk.content.trim() && chunk.content !== previousContent) {
+              previousContent = chunk.content
+              trackResponse()
+              if (conversationMessagesRef.current.get(conversationId)?.find(message => message.id === assistantId)?.replyState) {
+                updateMessage(assistantId, { replyState: undefined }, conversationId, false)
+              }
+            }
             if (documentRequest) return
             const hitCapacity = NVIDIA_CAPACITY_RE.test(chunk.content)
             latestChunk = {
@@ -478,6 +508,8 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         throw new Error('The model is temporarily at capacity. Please retry shortly.')
       }
 
+      clearTimeout(waitingTimer)
+      if (!fullContent.trim()) throw new Error('The model returned an empty reply.')
       const documentReply = documentRequest && userMessage
         ? await buildDocumentReply(fullContent, documentRequest, userMessage,
             (documentProgress, generatedFiles) => updateMessage(assistantId, { documentProgress, generatedFiles }, conversationId, false),
@@ -486,6 +518,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       if (abortController.signal.aborted) throw new DOMException('Aborted', 'AbortError')
       updateMessage(assistantId, {
         ...documentReply,
+        replyState: undefined,
         model: responseModel,
         timestamp: Date.now(),
         error: false,
@@ -519,10 +552,10 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       }
     } catch (err) {
       flushChunk()
-      if ((err as Error).name === 'AbortError') {
+      if (abortController.signal.aborted || (err as Error).name === 'AbortError') {
         markDocumentEnded(assistantId, 'stopped', conversationId)
         const partial = conversationMessagesRef.current.get(conversationId)?.find(message => message.id === assistantId)?.content
-        updateMessage(assistantId, { timestamp: Date.now(), interrupted: Boolean(partial), recoveryRequestId: undefined }, conversationId)
+        updateMessage(assistantId, { timestamp: Date.now(), replyState: 'stopped', interrupted: Boolean(partial), recoveryRequestId: undefined }, conversationId)
       } else {
         markDocumentEnded(assistantId, 'failed', conversationId)
         const errorMessage = (err as Error).message || 'An unexpected error occurred'
@@ -532,6 +565,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
           && err.status !== 408 && err.status !== 409
         updateMessage(assistantId, {
           content: partial || errorMessage,
+          replyState: 'failed',
           interrupted: Boolean(partial),
           ...(rejected || err instanceof TerminalChatError ? { recoveryRequestId: undefined } : {}),
           error: true,
@@ -540,6 +574,10 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         setError(errorMessage)
       }
     } finally {
+      clearTimeout(waitingTimer)
+      replyRequestRef.current.delete(conversationId)
+      replyFinishedRef.current.delete(conversationId)
+      finishReply()
       setConversationRunning(conversationId, false)
       abortControllersRef.current.delete(conversationId)
     }
@@ -600,27 +638,8 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       viaVoice: opts?.viaVoice, documentRequest,
       documentProgress: documentRequest ? { stage: 'drafting', formats: {} } : undefined,
     }, conversationId)
-    // Enter the loading state immediately — the skill-match lookup below is
-    // best-effort and must not delay the UI's "Dabba is working" feedback.
-    setConversationRunning(conversationId, true)
-
-    // Auto-apply a matching Skill's instructions when the user hasn't already
-    // picked a mode/skill manually via the "+" menu — real trigger-based
-    // Skills invocation instead of requiring a menu click every time.
-    let effectiveOpts = opts
-    if (!opts?.systemPromptOverride && !opts?.documentRequest && content.trim()) {
-      try {
-        // Best-effort, and capped: a slow or cold server must not hold up the
-        // model request (it used to wait for this call with no time limit).
-        const matched = await Promise.race([
-          apiClient.matchSkill(content),
-          new Promise<null>(resolve => setTimeout(() => resolve(null), SKILL_MATCH_TIMEOUT_MS)),
-        ])
-        if (matched) effectiveOpts = { ...opts, systemPromptOverride: matched.instructions }
-      } catch { /* best-effort — a lookup failure just means no auto-skill this turn */ }
-    }
-
-    await runCompletion([...startingMessages, userMessage], assistantMessage.id, effectiveOpts, conversationId)
+    const skillMatchText = !opts?.systemPromptOverride && !documentRequest ? content.trim() : undefined
+    await runCompletion([...startingMessages, userMessage], assistantMessage.id, { ...opts, skillMatchText }, conversationId)
   }, [generateImage, messages, isLoading, addMessage, runCompletion, setConversationRunning, settings.model, settings.documentTemplate, models])
 
   /** Best-effort human summary of a tool call's arguments for the activity trace. */
@@ -784,7 +803,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     } catch (err) {
       if ((err as Error).name === 'AbortError') {
         markDocumentEnded(assistantMessage.id, 'stopped', conversationId)
-        updateMessage(assistantMessage.id, { timestamp: Date.now(), agentActivity: { label: opts.label, steps, done: true } }, conversationId)
+        updateMessage(assistantMessage.id, { replyState: 'stopped', timestamp: Date.now(), agentActivity: { label: opts.label, steps, done: true } }, conversationId)
       } else {
         markDocumentEnded(assistantMessage.id, 'failed', conversationId)
         const errorMessage = (err as Error).message || `${opts.label} failed`
@@ -829,6 +848,10 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const { status, result } = recovered ?? { status: 'missing', result: null }
     const latest = conversationMessagesRef.current.get(conversationId)?.find(message => message.id === id)
     if (latest?.recoveryRequestId !== requestId) return
+    if (status === 'cancelled') {
+      updateMessage(id, { replyState: 'stopped', error: false, recoveryRequestId: undefined }, conversationId)
+      return
+    }
     if (!result || typeof result.content !== 'string' || NVIDIA_CAPACITY_RE.test(result.content)) {
       if (status === 'running' || status === 'queued') {
         throw new Error('The server is still working. Check again shortly.')
@@ -874,7 +897,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       if (conversationMessagesRef.current.get(conversationId)?.find(message => message.id === id)?.recoveryRequestId !== requestId) return
     }
     updateMessage(id, {
-      ...reply, model: result.model, timestamp: Date.now(),
+      ...reply, model: result.model, timestamp: Date.now(), replyState: undefined,
       interrupted: false, error: false, recoveryRequestId: undefined,
       usage: result.usage ? { promptTokens, completionTokens, totalTokens: result.usage.total_tokens ?? promptTokens + completionTokens } : undefined,
     }, conversationId)
@@ -917,24 +940,33 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
   // Regenerates an assistant reply (also serves as retry-on-error), optionally
   // with a different model/effort than the current settings.
   const regenerate = useCallback(async (id: string, overrides?: { model?: string; effort?: string }) => {
-    if (isLoading) return
-
-    const index = messages.findIndex(m => m.id === id)
+    const conversationId = activeConversationRef.current ?? '__draft__'
+    const currentMessages = conversationMessagesRef.current.get(conversationId) ?? messages
+    const index = currentMessages.findIndex(m => m.id === id && m.role === 'assistant')
     if (index === -1) return
+    const previous = currentMessages[index]
+    const controller = abortControllersRef.current.get(conversationId)
+    if (controller) {
+      const finished = replyFinishedRef.current.get(conversationId)
+      if (!finished || controller.signal.aborted || previous.replyState !== 'stalled' || !overrides?.model) return
+      stopGeneration()
+      await finished
+      if (activeConversationRef.current !== conversationId || abortControllersRef.current.has(conversationId)) return
+    } else if (isLoading) return
 
-    const history = messages.slice(0, index)
+    const history = currentMessages.slice(0, index)
     const assistantMessage: Message = { id: uuidv4(), role: 'assistant', content: '', timestamp: Date.now() }
 
-    setMessages([...history, assistantMessage])
-    const previous = messages[index]
+    setMessages([...history, assistantMessage, ...currentMessages.slice(index + 1)])
     const wasImage = previous.imageGeneration || !!previous.generatedImages?.length
     await runCompletion(history, assistantMessage.id, {
       ...overrides,
       model: overrides?.model ?? (wasImage || (previous.error && !(previous.documentRequest && previous.model === FLUX_IMAGE_MODEL)) ? previous.model : undefined),
       imageGeneration: !overrides?.model && wasImage,
       documentRequest: previous.documentRequest,
+      systemPromptOverride: previous.replySystemPrompt,
     })
-  }, [messages, isLoading, runCompletion, setMessages])
+  }, [messages, isLoading, runCompletion, setMessages, stopGeneration])
 
   return {
     messages,

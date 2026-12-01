@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { Bot, Search, Check, KeyRound, Loader2, Zap } from 'lucide-react'
 import { useModels } from '@/hooks/useModels'
 import { useSettings } from '@/hooks/useSettings'
-import { EFFORT_TIERS, providerLabel } from '@/lib/models'
+import { EFFORT_TIERS, providerLabel, modelReadiness } from '@/lib/models'
 import { ApiKeyPromptModal } from './ApiKeyPromptModal'
 import type { ModelInfo } from '@/types'
 import { cn } from '@/lib/utils'
@@ -16,9 +16,10 @@ const TIER_STYLES: Record<string, string> = {
 }
 
 /** Full-page browser over the live model catalog — "Agents" in the sidebar nav. */
-export function AgentsPage() {
+export function AgentsPage({ onStartChat, onCreateAgent }: { onStartChat: () => void; onCreateAgent?: () => void }) {
   const { models, isLoading, reload } = useModels()
   const { settings, updateSettings } = useSettings()
+  const [selectedName, setSelectedName] = useState('')
   const [search, setSearch] = useState('')
   const [keyPromptModel, setKeyPromptModel] = useState<ModelInfo | null>(null)
 
@@ -39,6 +40,7 @@ export function AgentsPage() {
           <Bot className="w-4 h-4 text-accent" /> Agents
         </h1>
         <div className="flex items-center gap-1.5">
+          {onCreateAgent && <button className="mr-2 text-xs font-semibold text-accent" onClick={onCreateAgent}>Create custom agent</button>}
           <Zap className="w-3.5 h-3.5 text-accent" />
           <select
             value={settings.effort}
@@ -50,6 +52,10 @@ export function AgentsPage() {
         </div>
       </header>
 
+      {selectedName && <div className="flex items-center justify-between gap-3 border-b border-border px-6 py-3 text-xs dark:border-border-dark">
+        <p role="status">Selected {selectedName} for new chats.</p>
+        <button className="rounded-lg bg-accent px-3 py-1.5 font-semibold text-white" onClick={onStartChat}>Start chat</button>
+      </div>}
       <div className="px-6 py-4">
         <div className="relative max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-tertiary" />
@@ -77,7 +83,11 @@ export function AgentsPage() {
                   return (
                     <button
                       key={m.id}
-                      onClick={() => m.has_key ? updateSettings({ model: m.id }) : setKeyPromptModel(m)}
+                      onClick={() => {
+                        if (!m.has_key) { setKeyPromptModel(m); return }
+                        updateSettings({ model: m.id })
+                        setSelectedName(m.name)
+                      }}
                       title={m.has_key ? m.description : `Click to add a ${providerLabel(m.provider)} API key`}
                       className={cn(
                         'flex items-start gap-3 p-3 rounded-xl border text-left transition-colors',
@@ -97,7 +107,7 @@ export function AgentsPage() {
                           <span className={cn('text-[8px] font-semibold px-1 py-0.5 rounded uppercase flex-shrink-0', TIER_STYLES[m.tier] ?? TIER_STYLES.medium)}>{m.tier}</span>
                         </div>
                         <p className="text-xs text-text-tertiary dark:text-text-dark-tertiary truncate">
-                          {m.has_key ? m.description : 'Click to add API key'}
+                          {modelReadiness(m)} · {m.has_key ? m.description : 'Click to add API key'}
                         </p>
                       </div>
                       {active ? (
@@ -122,6 +132,7 @@ export function AgentsPage() {
           onClose={() => setKeyPromptModel(null)}
           onSaved={() => {
             updateSettings({ model: keyPromptModel.id })
+            setSelectedName(keyPromptModel.name)
             reload()
           }}
         />

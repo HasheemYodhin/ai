@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from contextlib import aclosing
 from typing import Any, Dict, List, Literal, Optional
@@ -1261,17 +1262,34 @@ def create_agent_router() -> APIRouter:
         """List all available models grouped by provider — for the extension model picker."""
         proxy = _get_agent_proxy()
         registry = proxy._get_provider_registry()
+        now = int(time.time() * 1000)
+        health = {
+            (entry["provider"], entry["model"]): entry
+            for entry in await asyncio.to_thread(registry.gateway.health)
+        }
         models = []
         for m in registry.list_all_models():
             key, source = registry.resolve_api_key(m.id)
+            configured = bool(key) or not m.requires_key
+            signal = health.get((registry.provider_name(m.id), m.id), {})
+            readiness = "configured" if configured else "setup_required"
+            if configured and (signal.get("blockedUntil") or 0) > now:
+                readiness = "temporarily_unavailable"
+            elif (
+                configured
+                and signal.get("state") == "healthy"
+                and now - signal["updatedAt"] < 86_400_000
+            ):
+                readiness = "ready"
             models.append(
                 {
+                    "readiness": readiness,
                     "id": m.id,
                     "name": m.name,
                     "provider": m.provider,
                     "tier": m.tier,
                     "description": m.description,
-                    "has_key": bool(key) or not m.requires_key,
+                    "has_key": configured,
                     "keySource": source,
                     "fallbackModels": registry.catalog_fallbacks(m.id),
                     "contextWindow": m.context_window,
@@ -1281,7 +1299,17 @@ def create_agent_router() -> APIRouter:
                     or max(1, m.context_window // 2),
                 }
             )
+        preferred = os.getenv("DABBA_WORKSPACE_DEFAULT_MODEL")
+        verified = [m["id"] for m in models if m["readiness"] == "ready"]
+        default = next(
+            (m["id"] for m in models if m["id"] == preferred and m["readiness"] in {"ready", "configured"}),
+            None,
+        )
+        if default is None and proxy.cli_config.default_model in verified:
+            default = proxy.cli_config.default_model
+        default = default or next(iter(verified), None)
         return {
+            "defaultModel": default,
             "models": models,
             "current": proxy.cli_config.default_model,
             "effort": getattr(proxy.cli_config, "effort", "medium"),

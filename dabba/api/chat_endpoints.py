@@ -275,8 +275,12 @@ async def _handle_nonstreaming_chat(
             _sampling_kwargs(req),
             usage_holder,
         )
+        if not response_text.strip():
+            raise RuntimeError("The model returned an empty reply.")
     except Exception as exc:
         if task_context:
+            if (await asyncio.to_thread(tasks.get, task_id))["status"] == "cancelled":
+                raise HTTPException(status_code=409, detail="Reply stopped") from exc
             from dabba.platform.provider_gateway import normalize_provider_error
 
             failure = normalize_provider_error(exc, model=req.model)
@@ -318,6 +322,8 @@ async def _handle_nonstreaming_chat(
 
     payload = response.to_dict()
     if task_context:
+        if (await asyncio.to_thread(tasks.get, task_id))["status"] == "cancelled":
+            raise HTTPException(status_code=409, detail="Reply stopped")
         await asyncio.to_thread(
             tasks.transition,
             task_id,
@@ -364,17 +370,31 @@ async def _handle_streaming_chat(
         if task_id:
             yield f": dabba-task-id={task_id}\n\n"
 
+        async def stopped() -> bool:
+            if not tasks:
+                return False
+            task = await asyncio.to_thread(tasks.get, task_id)
+            return task["status"] == "cancelled"
+
+        stopped_event = 'data: {"error":{"code":"reply_stopped","message":"Reply stopped"}}\n\n'
+
         if req.model and not req.model.startswith("dabba"):
             usage_holder: Dict[str, int] = {}
             complete_text = ""
             event_buffer = ""
             started = last_checkpoint = time.monotonic()
             first_seen = False
+            last_status_check = -float("inf")
             try:
                 async with aclosing(
                     _stream_provider_response(req, messages, model_engine, usage_holder)
                 ) as upstream:
                     async for token in upstream:
+                        if time.monotonic() - last_status_check >= 1:
+                            last_status_check = time.monotonic()
+                            if await stopped():
+                                yield stopped_event
+                                return
                         if token is None:
                             yield ": keepalive\n\n"
                             continue
@@ -411,6 +431,11 @@ async def _handle_streaming_chat(
                             )
                             event_buffer = ""
                             last_checkpoint = now
+                if await stopped():
+                    yield stopped_event
+                    return
+                if not complete_text.strip():
+                    raise RuntimeError("The model returned an empty reply.")
                 if tasks:
                     if event_buffer:
                         await asyncio.to_thread(
@@ -434,11 +459,14 @@ async def _handle_streaming_chat(
                     "", index=0, finish_reason="stop", usage=usage_holder or None
                 )
                 yield "data: [DONE]\n\n"
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, GeneratorExit):
                 if tasks:
                     await asyncio.to_thread(tasks.cancel, task_id)
                 raise
             except Exception as exc:
+                if await stopped():
+                    yield stopped_event
+                    return
                 from dabba.platform.provider_gateway import normalize_provider_error
 
                 failure = normalize_provider_error(exc, model=req.model)
@@ -470,28 +498,39 @@ async def _handle_streaming_chat(
             while not response_task.done():
                 done, _ = await asyncio.wait({response_task}, timeout=10)
                 if not done:
+                    if await stopped():
+                        response_task.cancel()
+                        yield stopped_event
+                        return
                     yield ": keepalive\n\n"
             response_text = await response_task
+            if not response_text.strip():
+                raise RuntimeError("The model returned an empty reply.")
         except (asyncio.CancelledError, GeneratorExit):
             response_task.cancel()
             if tasks:
                 await asyncio.to_thread(tasks.cancel, task_id)
             raise
         except Exception as exc:
+            from dabba.platform.provider_gateway import normalize_provider_error
+
+            if await stopped():
+                yield stopped_event
+                return
+            failure = normalize_provider_error(exc, model=req.model)
             if tasks:
-                from dabba.platform.provider_gateway import normalize_provider_error
-
                 await asyncio.to_thread(
-                    tasks.transition,
-                    task_id,
-                    "failed",
-                    error=normalize_provider_error(exc, model=req.model).as_dict(),
+                    tasks.transition, task_id, "failed", error=failure.as_dict()
                 )
-            raise
+            yield f"data: {json.dumps({'error': failure.as_dict()})}\n\n"
+            yield "data: [DONE]\n\n"
+            return
 
-        # Save the completed response before playback so a lost stream can recover it.
         # Local dabba model never populates usage_holder — fall back to the
         # same word-count estimate the non-streaming path uses.
+        if await stopped():
+            yield stopped_event
+            return
         if not usage_holder:
             last_message = _content_to_text(messages[-1]["content"]) if messages else ""
             prompt_tokens = len(last_message.split())
@@ -502,32 +541,38 @@ async def _handle_streaming_chat(
                 "total_tokens": prompt_tokens + completion_tokens,
             }
 
-        if tasks:
-            await asyncio.to_thread(
-                tasks.append_event,
-                task_id,
-                "task.output.delta",
-                {"content": response_text},
-            )
-            await asyncio.to_thread(
-                tasks.transition,
-                task_id,
-                "completed",
-                result={
-                    "content": response_text,
-                    "usage": usage_holder,
-                    "model": req.model,
-                },
-            )
         # Chunk for the typewriter effect while PRESERVING all whitespace —
         # newlines and indentation carry the structure of YAML/JSON/code, so
         # `str.split()` (which collapses every run of whitespace into one space)
         # would flatten a Pod manifest onto a single line. Splitting on the
         # capture group keeps each whitespace run as its own token instead.
         tokens = [t for t in re.split(r"(\s+)", response_text) if t != ""]
-        for token in tokens:
-            yield handler.create_chunk(token, index=0)
-            await asyncio.sleep(0.01)
+        try:
+            for token in tokens:
+                yield handler.create_chunk(token, index=0)
+                await asyncio.sleep(0.01)
+            if await stopped():
+                yield stopped_event
+                return
+            if tasks:
+                await asyncio.to_thread(
+                    tasks.append_event, task_id, "task.output.delta", {"content": response_text}
+                )
+                await asyncio.to_thread(
+                    tasks.transition,
+                    task_id,
+                    "completed",
+                    result={"content": response_text, "usage": usage_holder, "model": req.model},
+                )
+        except (asyncio.CancelledError, GeneratorExit):
+            if tasks:
+                await asyncio.to_thread(tasks.cancel, task_id)
+            raise
+        except ValueError:
+            if not await stopped():
+                raise
+            yield stopped_event
+            return
 
         yield handler.create_chunk(
             "", index=0, finish_reason="stop", usage=usage_holder

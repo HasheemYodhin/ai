@@ -446,7 +446,13 @@ class TaskOrchestrator:
         current = self.get(task_id)
         if current["status"] in TERMINAL_TASK_STATES:
             return current
-        return self.transition(task_id, "cancelled")
+        try:
+            return self.transition(task_id, "cancelled", current_step="Stopped by user")
+        except ValueError:
+            current = self.get(task_id)
+            if current["status"] not in TERMINAL_TASK_STATES:
+                raise
+            return current
 
     def resume(self, task_id: str) -> Dict[str, Any]:
         current = self.get(task_id)
@@ -2269,17 +2275,18 @@ class CoworkService:
         executor: Callable[[Dict[str, Any], Dict[str, Any]], Any],
     ) -> Dict[str, Any]:
         run = self.get_run(run_id, user_id)
-        if (
-            run["status"] != "queued"
-            or self.tasks.get(run["taskId"])["status"] == "cancelled"
-        ):
+        if run["status"] != "queued":
             return run
+        if self.tasks.get(run["taskId"])["status"] == "cancelled":
+            return self.cancel_run(run_id, user_id)
         item = self.get(run["itemId"], user_id)
         with self.store.transaction() as conn:
-            conn.execute(
-                "UPDATE cowork_runs SET status='running' WHERE id=? AND user_id=?",
+            claimed = conn.execute(
+                "UPDATE cowork_runs SET status='running' WHERE id=? AND user_id=? AND status='queued'",
                 (run_id, user_id),
-            )
+            ).rowcount
+        if not claimed:
+            return self.get_run(run_id, user_id)
 
         def handler(
             _request: Dict[str, Any], progress: Callable[[float, str], None]
@@ -2294,7 +2301,14 @@ class CoworkService:
             )
             return {**details, "itemId": item["id"], "runId": run_id}
 
-        task = self.tasks.run(run["taskId"], handler)
+        try:
+            task = self.tasks.run(run["taskId"], handler)
+        except ValueError:
+            task = self.tasks.get(run["taskId"])
+            if task["status"] != "cancelled":
+                raise
+        if task["status"] == "cancelled":
+            return self.cancel_run(run_id, user_id)
         status = task["status"]
         error = (task.get("error") or {}).get("message") if task.get("error") else None
         item_status = (
@@ -2373,24 +2387,44 @@ class CoworkService:
                     return content
         return None
 
+    def task_title(self, task_id: str, user_id: str) -> Optional[str]:
+        row = self.store.fetchone(
+            """SELECT item.title FROM cowork_runs AS run
+               JOIN cowork_items AS item ON item.id=run.item_id
+               WHERE run.task_id=? AND run.user_id=?""",
+            (task_id, user_id),
+        )
+        return row["title"] if row else None
+
+    def cancel_task(self, task_id: str, user_id: str) -> Dict[str, Any]:
+        row = self.store.fetchone(
+            "SELECT id FROM cowork_runs WHERE task_id=? AND user_id=?", (task_id, user_id)
+        )
+        if row:
+            self.cancel_run(row["id"], user_id)
+            return self.tasks.get(task_id)
+        return self.tasks.cancel(task_id)
+
     def cancel_run(self, run_id: str, user_id: str) -> Dict[str, Any]:
         run = self.get_run(run_id, user_id)
         task = self.tasks.cancel(run["taskId"])
         if task["status"] != "cancelled":
-            return run
+            return self.get_run(run_id, user_id)
         now = utc_ms()
         with self.store.transaction() as conn:
-            conn.execute(
-                "UPDATE cowork_runs SET status='cancelled',completed_at=? WHERE id=? AND user_id=?",
+            updated = conn.execute(
+                """UPDATE cowork_runs SET status='cancelled',completed_at=? WHERE id=? AND user_id=?
+                   AND status IN ('queued','running')""",
                 (now, run_id, user_id),
-            )
-            conn.execute(
-                "UPDATE cowork_items SET status='planned',updated_at=? WHERE id=? AND user_id=?",
-                (now, run["itemId"], user_id),
-            )
-            self._activity(
-                conn, run["itemId"], user_id, "run.cancelled", {"runId": run_id}, now
-            )
+            ).rowcount
+            if updated:
+                conn.execute(
+                    "UPDATE cowork_items SET status='planned',updated_at=? WHERE id=? AND user_id=?",
+                    (now, run["itemId"], user_id),
+                )
+                self._activity(
+                    conn, run["itemId"], user_id, "run.cancelled", {"runId": run_id}, now
+                )
         return self.get_run(run_id, user_id)
 
     def recover_orphaned_runs(self) -> int:
@@ -2410,6 +2444,24 @@ class CoworkService:
         recovered = 0
         for row in rows:
             task_status = row["task_status"]
+            if task_status == "cancelled":
+                self.cancel_run(row["id"], row["user_id"])
+                recovered += 1
+                continue
+            if task_status == "completed":
+                task = self.tasks.get(row["task_id"])
+                now = utc_ms()
+                with self.store.transaction() as conn:
+                    conn.execute(
+                        "UPDATE cowork_runs SET status='completed',output_json=?,completed_at=? WHERE id=?",
+                        (json_dumps(task["result"]), now, row["id"]),
+                    )
+                    conn.execute(
+                        "UPDATE cowork_items SET status='done',updated_at=? WHERE id=? AND user_id=?",
+                        (now, row["item_id"], row["user_id"]),
+                    )
+                recovered += 1
+                continue
             if task_status not in TERMINAL_TASK_STATES:
                 self.tasks.transition(
                     row["task_id"],
@@ -3340,7 +3392,7 @@ class ScheduledSkillService:
         return [self._decode_run(row) for row in rows]
 
     def prompt_with_context(
-        self, schedule: Dict[str, Any], user_id: str, current_run_id: str
+        self, schedule: Dict[str, Any], user_id: str, current_run_id: Optional[str] = None
     ) -> str:
         """The schedule's instructions plus what a model can't otherwise know.
 
@@ -3352,6 +3404,8 @@ class ScheduledSkillService:
         today = datetime.now(timezone.utc).strftime("%A, %d %B %Y")
         text = f"{schedule['instructions']}\n\nToday's date is {today} (UTC)."
         earlier: list[str] = []
+        if not schedule.get("id"):
+            return text
         for run in self.runs(user_id, schedule["id"], 10):
             if run["id"] == current_run_id or run["status"] != "completed":
                 continue

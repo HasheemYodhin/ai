@@ -15,6 +15,9 @@ services:
         value: "true"
       - key: DABBA_MODEL_PATH
         value: rule_based
+      # Model verified in this workspace's signed-in customer review.
+      - key: DABBA_WORKSPACE_DEFAULT_MODEL
+        value: nvidia/nemotron-3.5-bolt-e4b
       - key: DABBA_CORS_ORIGINS
         sync: false
       # Optional free persistence: Litestream backs up SQLite to Cloudflare R2.

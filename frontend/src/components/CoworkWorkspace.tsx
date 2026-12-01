@@ -41,6 +41,7 @@ export function CoworkWorkspace() {
 
   useEffect(() => {
     if (!activeItem || !activeRun || !['queued', 'running'].includes(activeRun.status)) return
+    let stale = false
     const timer = window.setInterval(async () => {
       try {
         const [runs, nextItems, task, events] = await Promise.all([
@@ -48,14 +49,15 @@ export function CoworkWorkspace() {
           apiClient.getPlatformTask(activeRun.taskId),
           apiClient.listPlatformTaskEvents(activeRun.taskId),
         ])
+        if (stale) return
         const nextRun = runs.find(run => run.id === activeRun.id)
         if (nextRun) setActiveRun(nextRun)
         const nextItem = nextItems.find(item => item.id === activeItem.id)
         if (nextItem) setActiveItem(nextItem)
         setItems(nextItems); setLiveTask(task); setLiveEvents(events)
-      } catch (err) { setError((err as Error).message) }
+      } catch (err) { if (!stale) setError((err as Error).message) }
     }, 2200)
-    return () => window.clearInterval(timer)
+    return () => { stale = true; window.clearInterval(timer) }
   }, [activeItem, activeRun])
 
   const recentItems = useMemo(() => items.slice(0, 5), [items])
@@ -134,13 +136,10 @@ export function CoworkWorkspace() {
     try {
       const stopped = await apiClient.cancelCoworkRun(activeRun.id)
       setActiveRun(stopped)
-      setLiveTask(previous => previous ? { ...previous, status: 'cancelled', currentStep: 'Stopped by user' } : previous)
-      if (activeItem) {
-        const planned = { ...activeItem, status: 'planned' as const }
-        setActiveItem(planned)
-        setItems(previous => previous.map(item => item.id === planned.id ? planned : item))
-      }
-      await refreshItems()
+      const [task, nextItems] = await Promise.all([apiClient.getPlatformTask(stopped.taskId), apiClient.listCoworkItems()])
+      setLiveTask(task)
+      setItems(nextItems)
+      setActiveItem(previous => nextItems.find(item => item.id === previous?.id) ?? previous)
     } catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
@@ -186,11 +185,11 @@ export function CoworkWorkspace() {
       <div className="flex items-center gap-2 text-xs font-semibold text-text-primary dark:text-text-dark-primary"><Sparkles className="h-4 w-4 text-accent" /> Cowork</div>
       <div className="flex items-center gap-1 rounded-lg bg-surface-secondary p-1 dark:bg-surface-dark-secondary">
         <button onClick={() => setSection('new')} className={cn('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium', section === 'new' ? 'bg-surface text-accent shadow-sm dark:bg-surface-dark-tertiary' : 'text-text-secondary dark:text-text-dark-secondary')}><Plus className="h-3.5 w-3.5" /> New task</button>
-        <button onClick={() => setSection('tasks')} className={cn('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium', section === 'tasks' ? 'bg-surface text-accent shadow-sm dark:bg-surface-dark-tertiary' : 'text-text-secondary dark:text-text-dark-secondary')}><ClipboardList className="h-3.5 w-3.5" /> Task board</button>
+        <button aria-pressed={section === 'tasks'} onClick={() => setSection('tasks')} className={cn('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium', section === 'tasks' ? 'bg-surface text-accent shadow-sm dark:bg-surface-dark-tertiary' : 'text-text-secondary dark:text-text-dark-secondary')}><ClipboardList className="h-3.5 w-3.5" /> Task board</button>
       </div>
     </header>
 
-    {section === 'tasks' ? <div className="min-h-0 flex-1"><CoworkBoard /></div> : <main className="relative min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+    {section === 'tasks' ? <div className="min-h-0 flex-1 overflow-y-auto"><CoworkBoard /></div> : <main className="relative min-h-0 flex-1 overflow-y-auto scrollbar-thin">
       <div className="pointer-events-none absolute inset-0 opacity-[0.12] dark:opacity-[0.16]" style={{ backgroundImage: 'radial-gradient(circle, currentColor 1.2px, transparent 1.2px)', backgroundSize: '28px 28px', color: '#809080', maskImage: 'radial-gradient(ellipse at center, black 20%, transparent 72%)' }} />
       <div className="relative mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-5 py-12">
         <div className="mb-7 flex items-center justify-center gap-3"><Sparkles className="h-7 w-7 text-accent" /><div><h1 className="text-2xl font-semibold tracking-tight text-text-primary dark:text-text-dark-primary sm:text-3xl">What can I take off your plate?</h1><p className="mt-1 text-xs text-text-tertiary">Describe the result you need. Dabba will work on it and report back.</p></div></div>
@@ -212,7 +211,7 @@ export function CoworkWorkspace() {
           {liveTask && <div className="mt-4 rounded-xl border border-border bg-surface-secondary/60 p-3 dark:border-border-dark dark:bg-surface-dark-tertiary/60">
             <div className="flex items-center justify-between gap-3 text-[10px]"><span className="font-semibold text-text-primary dark:text-text-dark-primary">Live activity</span><span className="text-text-tertiary">{Math.round(liveTask.progress * 100)}%</span></div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"><div className="h-full rounded-full bg-accent transition-all duration-500" style={{ width: `${Math.max(3, liveTask.progress * 100)}%` }} /></div>
-            <p className="mt-2 flex items-center gap-2 text-[11px] font-medium text-accent">{['queued', 'running'].includes(liveTask.status) && <Loader2 className="h-3 w-3 animate-spin" />}{liveTask.currentStep || 'Preparing the assignment'}</p>
+            <p className="mt-2 flex items-center gap-2 text-[11px] font-medium text-accent">{['queued', 'running'].includes(liveTask.status) && <Loader2 className="h-3 w-3 animate-spin" />}{liveTask.currentStep || (['queued', 'running'].includes(liveTask.status) ? 'Preparing the assignment' : liveTask.status)}</p>
             {activityEvents.length > 0 && <div className="mt-3 max-h-52 space-y-2 overflow-y-auto border-t border-border pt-3 scrollbar-thin dark:border-border-dark">
               {activityEvents.map(event => <div key={event.id} className="flex gap-2 text-[10px]"><span className={cn('mt-1 h-1.5 w-1.5 flex-shrink-0 rounded-full', event.type === 'cowork.tool.finished' && event.payload.success === false ? 'bg-red-500' : event.type === 'cowork.tool.finished' ? 'bg-green-500' : 'bg-accent')} /><div className="min-w-0"><p className="break-words text-text-secondary dark:text-text-dark-secondary">{activityText(event)}</p><time className="text-[9px] text-text-tertiary">{new Date(event.createdAt).toLocaleTimeString()}</time></div></div>)}
             </div>}

@@ -174,7 +174,6 @@ export function ChatWindow({
     setShowScrollBtn(!atBottom)
   }, [])
 
-  const isStreaming = isLoading && messages.length > 0 && messages[messages.length - 1].role === 'assistant'
   // Prefer the saved title (auto-generated or renamed) so the header matches
   // the sidebar; fall back to the first prompt line until one exists. The
   // header truncates with an ellipsis via CSS rather than slicing mid-word.
@@ -222,7 +221,7 @@ export function ChatWindow({
     setRevealingId(current => revealing ? id : current === id ? null : current)
   }, [])
   const lastMessage = messages[messages.length - 1]
-  const showFollowUps = lastMessage?.role === 'assistant' && !isLoading && !lastMessage.error && !lastMessage.documentRequest && !lastMessage.generatedFiles?.length && revealingId !== lastMessage.id
+  const showFollowUps = lastMessage?.role === 'assistant' && !isLoading && !lastMessage.error && !lastMessage.replyState && !lastMessage.documentRequest && !lastMessage.generatedFiles?.length && revealingId !== lastMessage.id
   // The chips render only once the reply has finished revealing, i.e. after
   // the streaming auto-scroll ran, so they used to sit below the fold, half
   // hidden behind the composer. Scroll again when they appear.
@@ -335,10 +334,10 @@ export function ChatWindow({
               className={cn('rounded-lg focus-visible:outline focus-visible:outline-accent', findOpen && msg.id === activeMatch && normalizedQuery && 'ring-2 ring-accent')}>
             <MessageBubble
               message={msg}
-              isStreaming={isStreaming && msg.id === messages[messages.length - 1].id}
+              isStreaming={isLoading && (msg.id === messages[messages.length - 1].id || msg.replyState === 'waiting' || msg.replyState === 'stalled')}
               onRevealChange={handleRevealChange}
               onEdit={onEdit}
-              onRegenerate={onRegenerate}
+              onRegenerate={!isLoading || msg.replyState === 'stalled' ? onRegenerate : undefined}
               saved={savedIds.has(msg.id)}
               onSave={chatId && !isTemporary && !isLoading && !busy ? value => void setSavedMessage(chatId, msg.id, value) : undefined}
               onBranch={!isTemporary && !isLoading ? () => onBranch(msg.id) : undefined}

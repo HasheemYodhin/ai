@@ -35,6 +35,8 @@ export type ChatSource =
   | { kind: 'file'; title: string; messageId: string; pages?: number[] }
 
 export interface Message {
+  replyState?: 'waiting' | 'stalled' | 'stopped' | 'failed'
+  replySystemPrompt?: string
   id: string
   role: 'user' | 'assistant' | 'system'
   content: string
@@ -289,6 +291,7 @@ export interface ModelInfo {
   tier: string
   description: string
   has_key: boolean
+  readiness?: 'ready' | 'configured' | 'setup_required' | 'temporarily_unavailable'
   keySource?: string | null
   contextWindow?: number
   maxOutputTokens?: number
@@ -300,6 +303,7 @@ export interface ModelInfo {
 export interface ModelCatalog {
   models: ModelInfo[]
   current: string
+  defaultModel?: string | null
   effort: string
 }
 

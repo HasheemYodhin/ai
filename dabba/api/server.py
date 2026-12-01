@@ -1226,7 +1226,7 @@ def create_app(
     try:
         from dabba.api.platform_endpoints import create_platform_router
 
-        app.include_router(create_platform_router())
+        app.include_router(create_platform_router(model_engine=app.state.model_engine))
     except Exception as _platform_exc:
         if database_url():
             raise RuntimeError(
