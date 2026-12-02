@@ -25,7 +25,7 @@ interface AuthContextType {
   isAdmin: boolean
   isReady: boolean
   signup: (name: string, email: string, password: string) => Promise<void>
-  login: (email: string, password: string) => Promise<void>
+  login: (email: string, password: string, admin?: boolean) => Promise<void>
   updateProfile: (profile: ProfileDetails) => Promise<void>
   photoUrl: string | null
   changePhoto: (photo: File | null) => Promise<void>
@@ -85,8 +85,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCurrentUser(toProfile(user))
   }, [])
 
-  const login = useCallback(async (email: string, password: string) => {
-    const { user } = await apiClient.login(email.trim(), password)
+  const login = useCallback(async (email: string, password: string, admin = false) => {
+    const { user } = await apiClient.login(email.trim(), password, admin)
     setCurrentUser(toProfile(user))
   }, [])
 

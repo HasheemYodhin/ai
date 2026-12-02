@@ -44,7 +44,7 @@ function isMobileLayout() {
 }
 
 function ChatApp() {
-  const { currentUser, isAdmin } = useAuth()
+  const { currentUser, isAdmin, logout } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(() => !isMobileLayout())
   const [settingsEntry, setSettingsEntry] = useState<'settings' | 'profile' | null>(null)
   // The URL decides the first view and which chat to reopen (see lib/routes.ts).
@@ -366,6 +366,7 @@ function ChatApp() {
     return <main className="flex h-full flex-col items-center justify-center gap-3 bg-surface px-6 text-center text-text-primary dark:bg-surface-dark dark:text-text-dark-primary">
       <h1 className="text-xl font-semibold">Administrator access is required</h1>
       <p className="text-sm">The admin site is available to Dabba administrators.</p>
+      <button className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white" onClick={logout}>Switch to an administrator account</button>
       <button className="text-sm font-semibold text-accent hover:underline" onClick={() => setView('chat')}>Back to workspace</button>
     </main>
   }
@@ -610,6 +611,9 @@ function AuthGate() {
   }
   if (screen === 'privacy' || screen === 'terms') return <LegalPage kind={screen} onHome={() => go('home')} onSwitch={kind => go(kind)} />
   if (currentUser) return <ChatApp />
+  if (/^\/admin(?:\/login)?\/?$/.test(window.location.pathname)) {
+    return <AuthPage key="admin" admin onHome={() => go('home')} />
+  }
   if (screen === 'try') return <GuestChatPage onLogin={() => go('login')} onSignup={() => go('signup')} onHome={() => go('home')} />
   if (screen === 'not-found') return <NotFoundPage onHome={() => go('home')} />
   if (screen === 'home') return <LandingPage onTry={() => go('try')} onLogin={() => go('login')} onSignup={() => go('signup')} onNavigate={path => go(path === '/privacy' ? 'privacy' : 'terms')} />

@@ -50,11 +50,20 @@ pixels, and available only through the signed-in user's profile endpoint. The
 server accepts still JPEG, PNG, and WebP files up to 5 MB.
 
 Administrators can open **Admin site** from the account menu or navigate to
-`/admin`. The site shows installation-wide account and background task counts,
-a searchable account directory, and an audit log of role and account status
-changes. Administrators can promote, demote, suspend, or reactivate other
-accounts. These changes revoke the affected account's existing sessions.
-The first account created on an empty installation has the administrator role.
+`/admin`. Signed-out users see the administrator sign-in form, also available at
+`/admin/login`. It uses existing Dabba credentials, issues a 12-hour session,
+and requires an active administrator account. The first account created on an
+empty installation has the administrator role.
+
+- **Overview** shows installation-wide account, active session, and background task counts.
+- **Accounts** supports search, role changes, suspension, and reactivation for
+  other accounts. Changing access revokes the affected account's existing sessions.
+- **Sessions** shows sign-in, last-seen, and expiry times. An administrator can
+  revoke a specific session for another account.
+- **Task monitor** filters installation-wide tasks by status and shows their
+  owner, timestamps, and progress. Task input, output, and error bodies stay private.
+- **Audit log** records sign-ins through the administrator form, session
+  revocations, and changes to account access.
 
 ## Cowork and scheduled skills
 

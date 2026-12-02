@@ -14,6 +14,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--lp-ink)]'
 
 interface AuthPageProps {
+  admin?: boolean
   initialMode?: Mode
   /** Keeps the URL (/login vs /signup) in step with the selected mode. */
   onModeChange?: (mode: Mode) => void
@@ -26,7 +27,7 @@ interface AuthPageProps {
  * over the full-screen orange gradient, with the product cards drifting
  * around it (lg and up). No split panel.
  */
-export function AuthPage({ initialMode = 'login', onModeChange, onHome }: AuthPageProps = {}) {
+export function AuthPage({ admin = false, initialMode = 'login', onModeChange, onHome }: AuthPageProps = {}) {
   const { signup, login } = useAuth()
   const [mode, setMode] = useState<Mode>(initialMode)
   // Follow Back/Forward between /login and /signup.
@@ -39,7 +40,7 @@ export function AuthPage({ initialMode = 'login', onModeChange, onHome }: AuthPa
   const [emailTouched, setEmailTouched] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const isSignup = mode === 'signup'
+  const isSignup = !admin && mode === 'signup'
   const canAutoFocus = window.matchMedia('(min-width: 640px) and (pointer: fine)').matches
   const passwordTooShort = isSignup && password.length > 0 && password.length < MIN_PASSWORD
   // Client side email check, shown once the field has been left.
@@ -61,7 +62,7 @@ export function AuthPage({ initialMode = 'login', onModeChange, onHome }: AuthPa
     setBusy(true)
     try {
       if (isSignup) await signup(name, email, password)
-      else await login(email, password)
+      else await login(email, password, admin)
     } catch (err) {
       setError((err as Error).message || 'That didn\'t work. Check your details and try again.')
     } finally {
@@ -88,15 +89,16 @@ export function AuthPage({ initialMode = 'login', onModeChange, onHome }: AuthPa
             </button>
             <div className="flex shrink-0 items-center gap-1 sm:gap-2">
               <ThemeToggle className="size-11 sm:size-9" />
-              <a href="/try" className={cn('inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-sm font-medium text-[var(--lp-ink-2)] hover:text-[var(--lp-ink)] sm:min-h-0 sm:text-[14.5px]', FOCUS)}>Try Dabba</a>
+              {!admin && <a href="/try" className={cn('inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-sm font-medium text-[var(--lp-ink-2)] hover:text-[var(--lp-ink)] sm:min-h-0 sm:text-[14.5px]', FOCUS)}>Try Dabba</a>}
             </div>
           </header>
 
           <h1 className="mt-7 font-display text-[44px] font-semibold leading-none tracking-[-0.05em] sm:mt-10 sm:text-[52px]">
-            {isSignup ? 'Create an account' : 'Log in'}
+            {admin ? 'Admin sign-in' : isSignup ? 'Create an account' : 'Log in'}
           </h1>
           <p className="mt-4 text-[15.5px] text-[var(--lp-muted)]">
-            {isSignup ? 'Already have an account? ' : "Don't have an account? "}
+            {admin ? 'Sign in with your Dabba administrator account.' : isSignup ? 'Already have an account? ' : "Don't have an account? "}
+            {!admin && (
             <button
               type="button"
               onClick={() => switchMode(isSignup ? 'login' : 'signup')}
@@ -104,6 +106,7 @@ export function AuthPage({ initialMode = 'login', onModeChange, onHome }: AuthPa
             >
               {isSignup ? 'Log in' : 'Create now'}
             </button>
+            )}
           </p>
 
           <hr className="my-7 border-[var(--lp-line)]" />
@@ -198,10 +201,11 @@ export function AuthPage({ initialMode = 'login', onModeChange, onHome }: AuthPa
                 FOCUS,
               )}
             >
-              {busy ? (isSignup ? 'Creating account…' : 'Logging in…') : (isSignup ? 'Create account' : 'Log in')}
+              {busy ? (isSignup ? 'Creating account…' : 'Logging in…') : admin ? 'Sign in as administrator' : isSignup ? 'Create account' : 'Log in'}
             </button>
           </form>
 
+          {!admin && <>
           <div className="my-6 flex items-center gap-3 text-[13px] text-[var(--lp-muted)]" aria-hidden="true">
             <span className="h-px flex-1 bg-[var(--lp-line)]" />or<span className="h-px flex-1 bg-[var(--lp-line)]" />
           </div>
@@ -213,6 +217,7 @@ export function AuthPage({ initialMode = 'login', onModeChange, onHome }: AuthPa
             <ChatsCircle size={18} className="text-[var(--lp-accent-text)]" aria-hidden="true" />
             Try Dabba without an account
           </a>
+          </>}
 
           <nav aria-label="Legal" className="mt-8 flex justify-center gap-5 text-[13px] text-[var(--lp-muted)]">
             <a href="/privacy" className={cn('rounded hover:text-[var(--lp-ink)] hover:underline', FOCUS)}>Privacy</a>

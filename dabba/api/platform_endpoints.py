@@ -36,6 +36,7 @@ from dabba.platform import (
 )
 from dabba.platform.core import utc_ms
 from dabba.platform import admin
+from dabba.platform.services import TASK_STATES
 from dabba.platform.provider_gateway import ProviderGateway
 from dabba.platform.skill_import import (
     SkillImportError,
@@ -1708,6 +1709,16 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         response.headers["Cache-Control"] = "no-store"
         return user
 
+    @router.post("/admin/login")
+    def admin_login(body: LoginRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return identity.login(body.email, body.password, admin_only=True, ttl_seconds=12 * 3600)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=401, detail=str(exc), headers={"Cache-Control": "no-store"},
+            ) from exc
+
     @router.get("/admin/overview", dependencies=[Depends(administrator)])
     def admin_overview():
         return admin.overview(identity.store)
@@ -1723,6 +1734,32 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
     @router.get("/admin/activity", dependencies=[Depends(administrator)])
     def admin_activity(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
         return admin.list_activity(identity.store, offset, limit)
+
+    @router.get("/admin/sessions", dependencies=[Depends(administrator)])
+    def admin_sessions(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+        return admin.list_sessions(identity.store, offset, limit)
+
+    @router.delete("/admin/sessions/{session_id}", status_code=204)
+    def admin_session_revoke(session_id: str, user: Dict[str, Any] = Depends(administrator)):
+        try:
+            admin.revoke_session(identity.store, user["id"], session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Session not found") from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @router.get("/admin/tasks", dependencies=[Depends(administrator)])
+    def admin_tasks(
+        status: str = Query("", max_length=32),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(25, ge=1, le=100),
+    ):
+        if status and status not in TASK_STATES:
+            raise HTTPException(status_code=422, detail="Choose a valid task status")
+        return admin.list_tasks(identity.store, status, offset, limit)
 
     @router.patch("/admin/accounts/{account_id}", status_code=204)
     def admin_account_access(

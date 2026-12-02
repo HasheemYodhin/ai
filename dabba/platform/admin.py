@@ -13,7 +13,12 @@ def overview(store: PlatformStore) -> dict:
     tasks = store.fetchall(
         "SELECT status, COUNT(*) AS total FROM tasks GROUP BY status ORDER BY status"
     )
-    return {"accounts": accounts, "tasks": tasks}
+    sessions = store.fetchone(
+        """SELECT COUNT(*) AS total FROM sessions s JOIN users u ON u.id=s.user_id
+           WHERE s.revoked_at IS NULL AND s.expires_at>? AND u.disabled=0""",
+        (utc_ms(),),
+    )
+    return {"accounts": accounts, "tasks": tasks, "activeSessions": sessions["total"]}
 
 
 def list_accounts(store: PlatformStore, search: str, offset: int, limit: int) -> dict:
@@ -37,11 +42,69 @@ def list_activity(store: PlatformStore, offset: int, limit: int) -> dict:
            FROM audit_logs a
            LEFT JOIN users actor ON a.user_id=actor.id
            LEFT JOIN users target ON a.resource=target.id
-           WHERE a.action IN ('admin.promote', 'admin.demote', 'admin.suspend', 'admin.reactivate')
+           WHERE a.outcome='success' AND a.action IN (
+               'admin.promote', 'admin.demote', 'admin.suspend', 'admin.reactivate',
+               'admin.revoke_session', 'admin.login')
            ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?""",
         (limit + 1, offset),
     )
     return {"events": rows[:limit], "hasMore": len(rows) > limit}
+
+
+def list_sessions(store: PlatformStore, offset: int, limit: int) -> dict:
+    rows = store.fetchall(
+        """SELECT s.id, s.user_id AS "userId", u.email, s.created_at AS "createdAt",
+                  s.last_seen_at AS "lastSeenAt", s.expires_at AS "expiresAt"
+           FROM sessions s JOIN users u ON u.id=s.user_id
+           WHERE s.revoked_at IS NULL AND s.expires_at>? AND u.disabled=0
+           ORDER BY s.last_seen_at DESC, s.id LIMIT ? OFFSET ?""",
+        (utc_ms(), limit + 1, offset),
+    )
+    return {"sessions": rows[:limit], "hasMore": len(rows) > limit}
+
+
+def list_tasks(store: PlatformStore, status: str, offset: int, limit: int) -> dict:
+    rows = store.fetchall(
+        """SELECT t.id, t.kind, t.status, t.progress, u.email AS owner,
+                  t.created_at AS "createdAt", t.updated_at AS "updatedAt"
+           FROM tasks t LEFT JOIN users u ON u.id=t.user_id
+           WHERE (?='' OR t.status=?)
+           ORDER BY t.updated_at DESC, t.id LIMIT ? OFFSET ?""",
+        (status, status, limit + 1, offset),
+    )
+    return {"tasks": rows[:limit], "hasMore": len(rows) > limit}
+
+
+def require_active_admin(conn, actor_id: str) -> None:
+    if not conn.execute(
+        "SELECT id FROM users WHERE id=? AND role='admin' AND disabled=0", (actor_id,)
+    ).fetchone():
+        raise PermissionError("Administrator access is required")
+
+
+def record_change(conn, actor_id: str, target_id: str, action: str, now: int) -> None:
+    conn.execute(
+        """INSERT INTO audit_logs (user_id, action, resource, outcome, details_json, created_at)
+           VALUES (?, ?, ?, 'success', '{}', ?)""",
+        (actor_id, action, target_id, now),
+    )
+
+
+def revoke_session(store: PlatformStore, actor_id: str, session_id: str) -> None:
+    with store.transaction() as conn:
+        require_active_admin(conn, actor_id)
+        session = conn.execute("SELECT user_id FROM sessions WHERE id=?", (session_id,)).fetchone()
+        if session is None:
+            raise KeyError(session_id)
+        if session["user_id"] == actor_id:
+            raise ValueError("Use Sign out to end your own session")
+        now = utc_ms()
+        updated = conn.execute(
+            "UPDATE sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL AND expires_at>?",
+            (now, session_id, now),
+        )
+        if updated.rowcount:
+            record_change(conn, actor_id, session["user_id"], "admin.revoke_session", now)
 
 
 def change_access(
@@ -52,10 +115,7 @@ def change_access(
     with store.transaction() as conn:
         # Recheck the actor under the write lock so a concurrent suspension or
         # demotion cannot leave the installation with no active administrator.
-        if not conn.execute(
-            "SELECT id FROM users WHERE id=? AND role='admin' AND disabled=0", (actor_id,)
-        ).fetchone():
-            raise PermissionError("Administrator access is required")
+        require_active_admin(conn, actor_id)
         target = conn.execute("SELECT role, disabled FROM users WHERE id=?", (target_id,)).fetchone()
         if target is None:
             raise KeyError(target_id)
@@ -72,8 +132,4 @@ def change_access(
             "UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
             (now, target_id),
         )
-        conn.execute(
-            """INSERT INTO audit_logs (user_id, action, resource, outcome, details_json, created_at)
-               VALUES (?, ?, ?, 'success', '{}', ?)""",
-            (actor_id, f"admin.{action}", target_id, now),
-        )
+        record_change(conn, actor_id, target_id, f"admin.{action}", now)

@@ -128,3 +128,56 @@ def test_admin_access_lifecycle_and_audit(workspace):
     overview = client.get(f"{ADMIN}/overview", headers=owner_headers).json()
     assert overview["accounts"] == {"total": 2, "admins": 1, "suspended": 0}
     assert overview["tasks"] == [{"status": "queued", "total": 1}]
+
+
+def test_dedicated_admin_login_and_session_management(workspace):
+    client, identity, owner, member = workspace
+    member_headers = sign_in(client, member["email"])
+    for email, password in ((member["email"], PASSWORD), (owner["email"], "wrong"), ("missing@example.test", PASSWORD)):
+        failure = client.post(f"{ADMIN}/login", json={"email": email, "password": password})
+        assert failure.status_code == 401
+        assert failure.json()["error"]["message"] == "Invalid administrator email or password"
+    assert identity.store.fetchone("SELECT COUNT(*) AS count FROM sessions")["count"] == 1
+
+    login = client.post(f"{ADMIN}/login", json={"email": owner["email"], "password": PASSWORD})
+    assert login.status_code == 200 and login.headers["cache-control"] == "no-store"
+    headers = {"Authorization": f"Bearer {login.json()['token']}"}
+    path = f"{ADMIN}/sessions"
+    assert client.get(path, headers=member_headers).status_code == 403
+    assert client.get(path).status_code == 401
+    rows = {item["email"]: item for item in client.get(path, headers=headers).json()["sessions"]}
+    session = rows[member["email"]]
+    assert set(session) == {"id", "userId", "email", "createdAt", "lastSeenAt", "expiresAt"}
+    assert login.json()["expiresAt"] - rows[owner["email"]]["createdAt"] == 12 * 3600 * 1000
+    assert client.delete(f"{path}/{session['id']}", headers=member_headers).status_code == 403
+    assert client.delete(f"{path}/{rows[owner['email']]['id']}", headers=headers).status_code == 409
+    second_session = sign_in(client, member["email"])
+    for _ in range(2):
+        assert client.delete(f"{path}/{session['id']}", headers=headers).status_code == 204
+    assert client.get(f"{IDENTITY}/me", headers=member_headers).status_code == 401
+    assert client.get(f"{IDENTITY}/me", headers=second_session).status_code == 200
+    assert client.get(f"{ADMIN}/overview", headers=headers).json()["activeSessions"] == 2
+    events = client.get(f"{ADMIN}/activity", headers=headers).json()["events"]
+    assert [event["action"] for event in events] == ["admin.revoke_session", "admin.login"]
+    assert events[0]["target"] == member["email"]
+
+
+def test_admin_task_monitor_filters_and_excludes_payloads(workspace):
+    client, identity, owner, member = workspace
+    owner_headers = sign_in(client, owner["email"])
+    member_headers = sign_in(client, member["email"])
+    tasks = TaskOrchestrator(identity.store)
+    tasks.create("chat", {"message": "private task input"}, user_id=member["id"])
+    failed = tasks.create("cowork_agent", {"instructions": "private task input"}, user_id=owner["id"])
+    tasks.transition(failed["id"], "running")
+    tasks.transition(failed["id"], "failed", error={"message": "private task error"})
+    path = f"{ADMIN}/tasks"
+    assert client.get(path, headers=member_headers).status_code == 403
+    assert client.get(path, headers=owner_headers, params={"status": "unknown"}).status_code == 422
+    assert client.get(path, headers=owner_headers, params={"limit": 1}).json()["hasMore"]
+    response = client.get(path, headers=owner_headers, params={"status": "failed"})
+    [task] = response.json()["tasks"]
+    assert task["id"] == failed["id"]
+    assert task["owner"] == owner["email"]
+    assert set(task) == {"id", "kind", "status", "progress", "owner", "createdAt", "updatedAt"}
+    assert "private task" not in response.text

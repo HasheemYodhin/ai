@@ -149,10 +149,10 @@ export class ApiClient {
     return data
   }
 
-  async login(email: string, password: string): Promise<{ user: PlatformUser; token: string }> {
+  async login(email: string, password: string, admin = false): Promise<{ user: PlatformUser; token: string }> {
     let response: Response
     try {
-      response = await fetch(`${this.baseUrl}/v1/platform/identity/login`, {
+      response = await fetch(`${this.baseUrl}/v1/platform/${admin ? 'admin' : 'identity'}/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -238,13 +238,14 @@ export class ApiClient {
   }
 
   async logout(): Promise<void> {
-    if (this.sessionToken) {
+    const token = this.sessionToken
+    this.setSessionToken('')
+    if (token) {
       await fetch(`${this.baseUrl}/v1/platform/identity/logout`, {
         method: 'POST',
-        headers: this.getPlatformHeaders(),
+        headers: { Authorization: `Bearer ${token}` },
       }).catch(() => undefined)
     }
-    this.setSessionToken('')
   }
 
   updateProfile(profile: ProfileDetails): Promise<PlatformUser> {
@@ -276,6 +277,19 @@ export class ApiClient {
 
   adminActivity(offset: number, signal: AbortSignal): Promise<{ events: AdminEvent[]; hasMore: boolean }> {
     return this.platformRequest(`/admin/activity?offset=${offset}`, { signal, cache: 'no-store' })
+  }
+
+  adminSessions(offset: number, signal: AbortSignal): Promise<{ sessions: AdminSession[]; hasMore: boolean }> {
+    return this.platformRequest(`/admin/sessions?offset=${offset}`, { signal, cache: 'no-store' })
+  }
+
+  adminTasks(status: string, offset: number, signal: AbortSignal): Promise<{ tasks: AdminTask[]; hasMore: boolean }> {
+    const query = new URLSearchParams({ status, offset: String(offset) })
+    return this.platformRequest(`/admin/tasks?${query}`, { signal, cache: 'no-store' })
+  }
+
+  revokeAdminSession(id: string): Promise<void> {
+    return this.platformRequest(`/admin/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
   }
 
   changeAccountAccess(id: string, action: AdminAction): Promise<void> {
@@ -1383,8 +1397,10 @@ export interface PlatformUser {
 export type ProfileDetails = { name: string; bio: string; jobTitle?: string; location?: string; avatarColor?: string }
 export type AdminAction = 'promote' | 'demote' | 'suspend' | 'reactivate'
 export type AdminAccount = Pick<PlatformUser, 'id' | 'name' | 'email' | 'role' | 'createdAt'> & { disabled: boolean }
-export type AdminEvent = { id: number; action: `admin.${AdminAction}`; actor: string | null; target: string | null; createdAt: number }
-export type AdminOverview = { accounts: { total: number; admins: number; suspended: number }; tasks: { status: string; total: number }[] }
+export type AdminEvent = { id: number; action: `admin.${AdminAction | 'login' | 'revoke_session'}`; actor: string | null; target: string | null; createdAt: number }
+export type AdminSession = { id: string; userId: string; email: string; createdAt: number; lastSeenAt: number; expiresAt: number }
+export type AdminTask = { id: string; kind: string; status: string; progress: number; owner: string | null; createdAt: number; updatedAt: number }
+export type AdminOverview = { accounts: { total: number; admins: number; suspended: number }; activeSessions: number; tasks: { status: string; total: number }[] }
 export type CodeExecutionStatus = {
   unavailableReason: string | null
   languages: (string | { id: string; available: boolean })[]

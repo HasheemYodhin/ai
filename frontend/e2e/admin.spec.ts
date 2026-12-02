@@ -13,7 +13,7 @@ test('administrator opens the site, searches accounts and confirms a suspension'
     if (path.endsWith('/identity/me')) return route.fulfill({ json: owner })
     if (path.endsWith('/identity/me/photo')) return route.fulfill({ status: 204 })
     if (path.endsWith('/admin/overview')) {
-      return route.fulfill({ json: { accounts: { total: 2, admins: 1, suspended: Number(suspended) }, tasks: [{ status: 'failed', total: 3 }] } })
+      return route.fulfill({ json: { accounts: { total: 2, admins: 1, suspended: Number(suspended) }, activeSessions: 1, tasks: [{ status: 'failed', total: 3 }] } })
     }
     if (path.endsWith('/admin/accounts')) {
       const accounts = url.searchParams.get('search') ? [{ ...member, disabled: suspended }] : [{ ...owner, disabled: false }, { ...member, disabled: suspended }]
@@ -73,9 +73,68 @@ test('direct admin URL requires a signed-in administrator', async ({ page }) => 
     return route.fulfill({ json: [] })
   })
   await page.goto('/admin')
-  await expect(page.getByRole('heading', { name: /welcome back|log in|sign in/i })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Admin sign-in' })).toBeVisible()
   await page.evaluate(() => localStorage.setItem('dabba-session-token', 'fixture-session'))
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Administrator access is required' })).toBeVisible()
+  await page.getByRole('button', { name: 'Switch to an administrator account' }).click()
+  await expect(page.getByRole('heading', { name: 'Admin sign-in' })).toBeVisible()
   expect(adminRequests).toBe(0)
+})
+
+test('admin signs in, revokes a session, monitors tasks and returns to sign-in', async ({ page }) => {
+  let active = true
+  await page.route('**/v1/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    if (path.endsWith('/admin/login')) {
+      if (request.postDataJSON().email !== owner.email) return route.fulfill({ status: 401, json: { error: { message: 'Invalid administrator email or password' } } })
+      return route.fulfill({ json: { user: owner, token: 'admin-fixture-session' } })
+    }
+    if (path.endsWith('/admin/overview')) {
+      return route.fulfill({ json: { accounts: { total: 2, admins: 1, suspended: 0 }, activeSessions: Number(active), tasks: [] } })
+    }
+    if (path.endsWith('/admin/sessions')) {
+      return route.fulfill({ json: {
+        sessions: active ? [{ id: 'member-session', userId: member.id, email: member.email, createdAt: 1762000000000, lastSeenAt: 1762000100000, expiresAt: 1763000000000 }] : [],
+        hasMore: false,
+      } })
+    }
+    if (path.endsWith('/admin/sessions/member-session')) {
+      expect(request.method()).toBe('DELETE')
+      active = false
+      return route.fulfill({ status: 204 })
+    }
+    if (path.endsWith('/admin/tasks')) {
+      return route.fulfill({ json: {
+        tasks: url.searchParams.get('status') === 'failed' ? [] : [{ id: 'task-1', kind: 'cowork_agent', status: 'running', progress: 0.4, owner: member.email, createdAt: 1762000000000, updatedAt: 1762000100000 }],
+        hasMore: false,
+      } })
+    }
+    if (path.endsWith('/identity/me/photo')) return route.fulfill({ status: 204 })
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/admin/login')
+  const signIn = page.getByRole('button', { name: 'Sign in as administrator' })
+  await page.getByLabel('Email', { exact: true }).fill(member.email)
+  await page.getByLabel('Password', { exact: true }).fill('fixture-password')
+  await signIn.click()
+  await expect(page.getByRole('alert')).toContainText('Invalid administrator email or password')
+  await page.getByLabel('Email', { exact: true }).fill(owner.email)
+  await signIn.click()
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+  await expect(page).toHaveURL(/\/admin$/)
+  await page.getByRole('button', { name: 'Sessions', exact: true }).click()
+  await page.getByRole('button', { name: 'Revoke session' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Revoke session' }).click()
+  await expect(page.getByText('No active sessions on this page.')).toBeVisible()
+  await page.getByRole('button', { name: 'Task monitor', exact: true }).click()
+  await expect(page.getByText('40% complete')).toBeVisible()
+  await page.getByLabel('Task status').selectOption('failed')
+  await expect(page.getByText('No tasks match the selected status.')).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Admin sign-in' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('dabba-session-token'))).toBeNull()
 })

@@ -481,6 +481,7 @@ class TestFastAPIApp:
         public_paths = {
             "/v1/platform/identity/signup",
             "/v1/platform/identity/login",
+            "/v1/platform/admin/login",
             "/v1/platform/public/artifacts/{slug}",
             "/v1/conversations/public/shares/{share_id}",
             # Free guest prompts: public on purpose, limited inside the

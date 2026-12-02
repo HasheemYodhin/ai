@@ -32,6 +32,7 @@ export interface Route {
 
 export function parsePath(pathname: string): Route {
   const path = pathname.replace(/\/+$/, '') || '/'
+  if (path === '/admin/login') return { view: 'admin', conversationId: null }
   const chat = /^\/c\/([^/]+)$/.exec(path)
   if (chat) return { view: 'chat', conversationId: decodeURIComponent(chat[1]) }
   // Unknown paths fall back to a new chat; the app then rewrites the URL to `/`.

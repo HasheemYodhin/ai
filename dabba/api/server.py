@@ -650,7 +650,7 @@ class SPAStaticFiles(StaticFiles):
         if path.lstrip("/").startswith("share/"):
             response.headers["X-Robots-Tag"] = "noindex"
             response.headers["Referrer-Policy"] = "no-referrer"
-        if path.strip("/") == "admin":
+        if path.strip("/") in {"admin", "admin/login"}:
             response.headers["X-Robots-Tag"] = "noindex"
         return response
 
@@ -811,7 +811,7 @@ def create_app(
             (
                 request.method == "POST"
                 and path
-                in {"/v1/platform/identity/signup", "/v1/platform/identity/login"}
+                in {"/v1/platform/identity/signup", "/v1/platform/identity/login", "/v1/platform/admin/login"}
             )
             or (
                 request.method in {"GET", "HEAD"}
