@@ -1,8 +1,12 @@
 """Bounded, process-local HTTP measurements for the admin dashboard."""
 
 import time
+import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
+
+import psutil
 
 
 WINDOW_MINUTES = 15
@@ -21,6 +25,31 @@ class RuntimeMonitor:
         self._started_at = int(time.time() * 1000)
         self._minutes: dict[int, _Minute] = {}
         self._lock = Lock()
+        self._cpu_sample = (self._start, time.process_time())
+        self._cpu_percent: float | None = None
+
+    def resources(self, data_dir: Path) -> dict:
+        with self._lock:
+            now = time.monotonic()
+            previous, cpu_previous = self._cpu_sample
+            interval = now - previous
+            if interval >= 1:
+                cpu = time.process_time()
+                self._cpu_percent = round(max(0, cpu - cpu_previous) / interval * 100, 1)
+                self._cpu_sample = (now, cpu)
+            cpu_percent = self._cpu_percent
+        sample = {"cpuPercent": cpu_percent, "memoryBytes": None, "threads": None, "disk": None}
+        try:
+            process = psutil.Process()
+            sample.update(memoryBytes=process.memory_info().rss, threads=process.num_threads())
+        except (psutil.Error, OSError):
+            pass
+        try:
+            disk = shutil.disk_usage(data_dir)
+            sample["disk"] = {"totalBytes": disk.total, "usedBytes": disk.used, "freeBytes": disk.free}
+        except OSError:
+            pass
+        return sample
 
     def record(self, status: int, latency_ms: float) -> None:
         with self._lock:

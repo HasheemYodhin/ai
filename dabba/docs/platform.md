@@ -66,8 +66,10 @@ empty installation has the administrator role.
   model load state, API response counts, 5xx errors, and average time to
   response headers. Traffic is aggregated into the most recent 15 one-minute
   buckets for the backend process that serves the request. The history resets
-  on restart and excludes monitoring polls. The dashboard refreshes every 30
-  seconds while open.
+  on restart and excludes monitoring polls. It also shows CPU, resident memory,
+  and thread count for the backend process, plus disk usage on Dabba's data
+  volume. A CPU reading of 100% corresponds to one logical core. The dashboard
+  refreshes every 30 seconds while open.
 - **Database** checks the configured database every 30 seconds while the view
   is open. SQLite shows the platform and conversation stores, file sizes,
   journal mode, and platform volume space. PostgreSQL shows connection health,
@@ -78,7 +80,16 @@ empty installation has the administrator role.
   on the Dabba service to the storage budget in bytes. Dabba subtracts the
   reported database size from that budget. The estimate covers this database
   and excludes other uses of the provider's disk, such as WAL and other databases.
-  A configured volume path takes precedence over the budget.
+  For PostgreSQL host CPU and memory, set `DABBA_POSTGRES_PROMETHEUS_URL` to a
+  trusted Prometheus base URL and `DABBA_POSTGRES_PROMETHEUS_INSTANCE` to the
+  exact `instance` label of the PostgreSQL host's Node Exporter. Optional
+  `DABBA_POSTGRES_PROMETHEUS_MOUNTPOINT` selects the database filesystem.
+  `DABBA_POSTGRES_PROMETHEUS_TOKEN` is optional and requires HTTPS.
+  Disk readings prefer a configured local volume, then the Prometheus
+  filesystem, then the storage budget. PostgreSQL also shows transaction,
+  buffer-cache, temporary-write, and deadlock statistics when available.
+  SQLite runs inside the backend, so its CPU and memory are included in the
+  backend process readings.
   The view uses read-only probes. If a probe request fails, any previous reading
   is marked as stale. Administrators need a working session to open the view.
   The existing `/ready` endpoint provides a basic platform storage check

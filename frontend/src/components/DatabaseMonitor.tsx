@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { apiClient, type AdminDatabaseSnapshot, type AdminDatabaseStatus } from '@/api/client'
 import { useMonitor } from '@/hooks/useMonitor'
+import { formatBytes as bytes } from '@/lib/formatBytes'
 
 const panel = 'rounded-2xl border border-border bg-surface p-4 dark:border-border-dark dark:bg-surface-dark-secondary'
 const muted = 'text-text-secondary dark:text-text-dark-secondary'
@@ -10,12 +11,6 @@ const statuses: Record<AdminDatabaseStatus, { label: string; color: string }> = 
   degraded: { label: 'Degraded', color: 'text-amber-700 dark:text-amber-400' },
   unavailable: { label: 'Unavailable', color: 'text-red-700 dark:text-red-400' },
   not_initialized: { label: 'Not initialized', color: muted },
-}
-
-function bytes(value: number) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-  const unit = Math.min(value > 0 ? Math.floor(Math.log(value) / Math.log(1024)) : 0, units.length - 1)
-  return `${(value / 1024 ** unit).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[unit]}`
 }
 
 const loadDatabase = (signal: AbortSignal) => apiClient.adminDatabase(signal)
@@ -70,12 +65,16 @@ export function DatabaseReadings({ snapshot, stale }: { snapshot: AdminDatabaseS
               {database.journalMode && <Metric label="Journal mode" value={database.journalMode} />}
               {database.connections != null && <Metric label="Database client connections" value={database.connections.toLocaleString()} />}
             </dl>
+            {database.activity && <PostgresActivity activity={database.activity} />}
             {database.status === 'not_initialized' && <p className={`text-sm ${muted}`}>Dabba creates this store when it is first used.</p>}
             {database.status === 'degraded' && <p className={`text-sm ${muted}`}>The database responded, but Dabba could not read storage or connection metrics.</p>}
             {database.status === 'unavailable' && <p className={`text-sm ${muted}`}>Dabba could not read this database. Check the deployment’s database configuration or storage.</p>}
           </div>
         })}
       </div>
+      {snapshot.engine === 'postgresql'
+        ? <PostgresHost resources={snapshot.hostResources} />
+        : <p className={`text-sm ${muted}`}>SQLite runs inside Dabba. Its CPU and memory are included in the backend process readings.</p>}
       {snapshot.engine === 'postgresql' ? <PostgresStorage snapshot={snapshot} /> : snapshot.storage && snapshot.storage.totalBytes > 0 && <div className={panel}>
         <h2 className="text-base font-semibold">Platform storage volume</h2>
         <meter aria-label="Platform storage used" className="mt-2 h-4 w-full"
@@ -117,7 +116,40 @@ function PostgresStorage({ snapshot }: { snapshot: AdminDatabaseSnapshot }) {
     </dl>
     <p className={`text-xs ${muted}`}>{budget
       ? 'Estimated from the size of this database and the configured budget.'
-      : 'Measured on the PostgreSQL volume mounted in Dabba.'}</p>
+      : storage.source === 'postgres_prometheus'
+        ? 'Measured on the PostgreSQL host’s configured filesystem by Prometheus.'
+        : 'Measured on the PostgreSQL volume mounted in Dabba.'}</p>
+  </section>
+}
+
+function PostgresActivity({ activity }: { activity: NonNullable<AdminDatabaseSnapshot['databases'][number]['activity']> }) {
+  const reads = activity.cacheHits + activity.blocksRead
+  return <section className="mt-4 border-t border-border pt-4 dark:border-border-dark">
+    <h3 className="text-sm font-semibold">Database activity</h3>
+    <p className={`mb-2 text-xs ${muted}`}>Totals since PostgreSQL statistics were reset.</p>
+    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+      <Metric label="Committed transactions" value={activity.commits.toLocaleString()} />
+      <Metric label="Rolled-back transactions" value={activity.rollbacks.toLocaleString()} />
+      <Metric label="Buffer cache hit rate" value={reads ? `${(100 * activity.cacheHits / reads).toFixed(1)}%` : 'Unavailable'} />
+      <Metric label="Temporary files written" value={bytes(activity.tempBytes)} />
+      <Metric label="Deadlocks" value={activity.deadlocks.toLocaleString()} />
+    </dl>
+  </section>
+}
+
+function PostgresHost({ resources }: { resources: AdminDatabaseSnapshot['hostResources'] }) {
+  return <section className={panel}>
+    <h2 className="text-base font-semibold">PostgreSQL host resources</h2>
+    {resources?.status === 'available' ? <>
+      <p className={`mt-1 text-xs ${muted}`}>Host-wide measurements from Prometheus.</p>
+      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+        <Metric label="Host CPU (5-minute average)" value={resources.cpuPercent == null ? 'Unavailable' : `${resources.cpuPercent}%`} />
+        <Metric label="Host memory used" value={resources.memoryBytes == null || resources.memoryTotalBytes == null
+          ? 'Unavailable' : `${bytes(resources.memoryBytes)} of ${bytes(resources.memoryTotalBytes)}`} />
+      </dl>
+    </> : <p className={`mt-1 text-sm ${muted}`}>{resources?.status === 'unavailable'
+      ? 'Host telemetry is unavailable. Check the Prometheus connection and PostgreSQL host target.'
+      : 'Configure Prometheus for the PostgreSQL host to see its CPU and memory usage.'}</p>}
   </section>
 }
 

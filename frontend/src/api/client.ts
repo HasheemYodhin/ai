@@ -1410,6 +1410,7 @@ export type AdminSession = { id: string; userId: string; email: string; createdA
 export type AdminTask = { id: string; kind: string; status: string; progress: number; owner: string | null; createdAt: number; updatedAt: number }
 export type AdminOverview = { accounts: { total: number; admins: number; suspended: number }; activeSessions: number; tasks: { status: string; total: number }[] }
 export type AdminDatabaseStatus = 'healthy' | 'degraded' | 'unavailable' | 'not_initialized'
+export type AdminDiskUsage = { totalBytes: number; usedBytes: number; freeBytes: number }
 export type AdminOperationsSnapshot = {
   database: AdminDatabaseSnapshot
   backend: {
@@ -1419,6 +1420,7 @@ export type AdminOperationsSnapshot = {
     requests: number
     serverErrors: number
     averageResponseMs: number | null
+    resources?: { cpuPercent: number | null; memoryBytes: number | null; threads: number | null; disk: AdminDiskUsage | null }
     traffic: { startedAt: number; requests: number; serverErrors: number }[]
   }
 }
@@ -1434,14 +1436,28 @@ export type AdminDatabaseSnapshot = {
     walBytes?: number | null
     journalMode?: string
     connections?: number
+    activity?: {
+      commits: number
+      rollbacks: number
+      cacheHits: number
+      blocksRead: number
+      tempBytes: number
+      deadlocks: number
+    }
   }[]
   storage: {
     totalBytes: number
     freeBytes: number
-    source?: 'postgres_volume' | 'postgres_budget'
+    source?: 'postgres_volume' | 'postgres_budget' | 'postgres_prometheus'
     usedBytes?: number
   } | null
   storageIssue?: 'unconfigured' | 'volume_unavailable' | 'invalid_limit' | 'size_unavailable' | null
+  hostResources?: {
+    status: 'unconfigured' | 'unavailable' | 'available'
+    cpuPercent?: number
+    memoryBytes?: number
+    memoryTotalBytes?: number
+  }
 }
 export type CodeExecutionStatus = {
   unavailableReason: string | null

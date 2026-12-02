@@ -34,7 +34,7 @@ from dabba.platform import (
     VerificationService,
     WorktreeService,
 )
-from dabba.platform.core import utc_ms
+from dabba.platform.core import get_platform_data_dir, utc_ms
 from dabba.platform import admin
 from dabba.platform.database_monitor import database_snapshot
 from dabba.platform.services import TASK_STATES
@@ -1739,6 +1739,7 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             "backend": {
                 "version": request.app.version,
                 "localModelLoaded": getattr(state.model_engine, "model", None) is not None,
+                "resources": state.runtime_monitor.resources(get_platform_data_dir()),
                 **state.runtime_monitor.snapshot(),
             },
         }

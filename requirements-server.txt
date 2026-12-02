@@ -3,6 +3,7 @@ uvicorn[standard]>=0.24,<1
 pydantic>=2,<3
 python-multipart>=0.0.6
 httpx>=0.25,<1
+psutil>=5.9,<8
 requests>=2.31,<3
 beautifulsoup4>=4.12,<5
 PyYAML>=6,<7

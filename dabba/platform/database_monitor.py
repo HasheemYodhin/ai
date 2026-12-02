@@ -8,6 +8,7 @@ from pathlib import Path
 from time import perf_counter
 
 from dabba.platform.core import PlatformStore, utc_ms
+from dabba.platform.postgres_host_monitor import postgres_host_snapshot
 
 
 def _latency(started: float) -> float:
@@ -67,13 +68,21 @@ def _postgres_check(store: PlatformStore) -> dict:
                        WHERE datname=current_database() AND backend_type='client backend'"""
                 ).fetchone()
                 check.update(metrics)
+                activity = conn.execute(
+                    """SELECT xact_commit AS "commits", xact_rollback AS "rollbacks",
+                              blks_hit AS "cacheHits", blks_read AS "blocksRead",
+                              temp_bytes AS "tempBytes", deadlocks
+                       FROM pg_stat_database WHERE datname=current_database()"""
+                ).fetchone()
+                if activity:
+                    check["activity"] = activity
     except (Error, PoolTimeout, OSError):
         if check["status"] == "healthy":
             check["status"] = "degraded"
     return check
 
 
-def _postgres_storage(database: dict) -> tuple[dict | None, str | None]:
+def _postgres_storage(database: dict, host_disk: dict | None) -> tuple[dict | None, str | None]:
     volume = os.getenv("DABBA_POSTGRES_DISK_PATH", "").strip()
     if volume:
         try:
@@ -87,6 +96,9 @@ def _postgres_storage(database: dict) -> tuple[dict | None, str | None]:
             "source": "postgres_volume", "totalBytes": disk.total,
             "usedBytes": disk.used, "freeBytes": disk.free,
         }, None
+
+    if host_disk:
+        return host_disk, None
 
     raw_limit = os.getenv("DABBA_POSTGRES_STORAGE_LIMIT_BYTES", "").strip()
     if not raw_limit:
@@ -109,11 +121,12 @@ def _postgres_storage(database: dict) -> tuple[dict | None, str | None]:
 def database_snapshot(store: PlatformStore, conversation_path: Path) -> dict:
     if store.postgres_url:
         database = _postgres_check(store)
-        storage, issue = _postgres_storage(database)
+        host = postgres_host_snapshot()
+        storage, issue = _postgres_storage(database, host.pop("disk", None))
         return {
             "engine": "postgresql", "status": database["status"],
             "checkedAt": utc_ms(), "databases": [database],
-            "storage": storage, "storageIssue": issue,
+            "storage": storage, "storageIssue": issue, "hostResources": host,
         }
 
     platform = _sqlite_check(store.path, "Platform", "users")

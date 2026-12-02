@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 const owner = { id: 'owner', name: 'Hannah Owner', email: 'owner@example.test', role: 'admin', createdAt: 1762000000000, updatedAt: 1762000000000 }
 const member = { id: 'member', name: 'Casey Member', email: 'member@example.test', role: 'member', createdAt: 1762000000000, updatedAt: 1762000000000 }
 
-test('operations and database dashboards show PostgreSQL storage', async ({ page }) => {
+test('operations and database dashboards show backend and PostgreSQL resource usage', async ({ page }) => {
   let reachable = true
   let volumeMounted = false
   await page.addInitScript(() => localStorage.setItem('dabba-session-token', 'fixture-session'))
@@ -17,9 +17,11 @@ test('operations and database dashboards show PostgreSQL storage', async ({ page
       if (!reachable) return route.fulfill({ status: 503 })
       const database = {
         engine: 'postgresql', status: 'healthy', checkedAt: owner.createdAt,
-        databases: [{ label: 'Dabba database', status: 'healthy', connections: 3 }],
+        databases: [{ label: 'Dabba database', status: 'healthy', connections: 3,
+          activity: { commits: 20, rollbacks: 2, cacheHits: 9, blocksRead: 1, tempBytes: 1024, deadlocks: 0 } }],
+        hostResources: { status: 'available', cpuPercent: 42, memoryBytes: 2 * 1024 ** 3, memoryTotalBytes: 8 * 1024 ** 3 },
         storage: volumeMounted
-          ? { source: 'postgres_volume', totalBytes: 16 * 1024 ** 3, usedBytes: 4 * 1024 ** 3, freeBytes: 12 * 1024 ** 3 }
+          ? { source: 'postgres_prometheus', totalBytes: 16 * 1024 ** 3, usedBytes: 4 * 1024 ** 3, freeBytes: 12 * 1024 ** 3 }
           : { source: 'postgres_budget', totalBytes: 4 * 1024 ** 2, usedBytes: 1024 ** 2, freeBytes: 3 * 1024 ** 2 },
       }
       if (path.endsWith('/admin/database')) return route.fulfill({ json: database })
@@ -27,6 +29,8 @@ test('operations and database dashboards show PostgreSQL storage', async ({ page
         backend: {
           version: '0.1.0', localModelLoaded: false, uptimeSeconds: 180, requests: 12, serverErrors: 2,
           averageResponseMs: 33.2, traffic: [{ startedAt: owner.createdAt, requests: 12, serverErrors: 2 }],
+          resources: { cpuPercent: 32, memoryBytes: 512 * 1024 ** 2, threads: 4,
+            disk: { totalBytes: 20 * 1024 ** 3, usedBytes: 5 * 1024 ** 3, freeBytes: 15 * 1024 ** 3 } },
         },
         database,
       } })
@@ -36,11 +40,17 @@ test('operations and database dashboards show PostgreSQL storage', async ({ page
 
   await page.goto('/admin')
   await page.getByRole('button', { name: 'Open Operations' }).click()
-  await expect(page.getByRole('heading', { name: 'Backend' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Backend', exact: true })).toBeVisible()
   await expect(page.getByText('33.2 ms')).toBeVisible()
   await expect(page.getByRole('list', { name: 'API responses by minute' })).toContainText('12 responses · 2 server errors')
   await expect(page.getByRole('heading', { name: 'PostgreSQL', exact: true })).toBeVisible()
   await expect(page.getByText('Database client connections')).toBeVisible()
+  await expect(page.getByText('32%', { exact: true })).toBeVisible()
+  await expect(page.getByText('512 MiB', { exact: true })).toBeVisible()
+  await expect(page.getByRole('meter', { name: 'Dabba data volume used' })).toBeVisible()
+  await expect(page.getByText('42%', { exact: true })).toBeVisible()
+  await expect(page.getByText('2 GiB of 8 GiB', { exact: true })).toBeVisible()
+  await expect(page.getByText('90.0%', { exact: true })).toBeVisible()
   await expect(page.getByRole('meter', { name: 'PostgreSQL storage budget used' })).toBeVisible()
   await expect(page.getByText('3 MiB', { exact: true })).toBeVisible()
   reachable = false

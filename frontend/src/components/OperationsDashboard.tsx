@@ -2,6 +2,7 @@ import { Activity, CircleAlert, Clock3, Gauge } from 'lucide-react'
 import { apiClient, type AdminOperationsSnapshot } from '@/api/client'
 import { DatabaseReadings, MonitorFrame } from '@/components/DatabaseMonitor'
 import { useMonitor } from '@/hooks/useMonitor'
+import { formatBytes } from '@/lib/formatBytes'
 
 const loadOperations = (signal: AbortSignal) => apiClient.adminOperations(signal)
 const panel = 'rounded-2xl border border-border bg-surface p-4 dark:border-border-dark dark:bg-surface-dark-secondary'
@@ -49,8 +50,29 @@ function BackendReadings({ backend, stale }: { backend: AdminOperationsSnapshot[
         <dd className="mt-2 text-2xl font-semibold tabular-nums">{value}</dd>
       </div>)}
     </dl>
+    <BackendResources resources={backend.resources} />
     <TrafficChart traffic={backend.traffic} />
   </section>
+}
+
+function BackendResources({ resources }: { resources: AdminOperationsSnapshot['backend']['resources'] }) {
+  const disk = resources?.disk
+  return <div className={`${panel} space-y-3`}>
+    <div>
+      <h3 className="font-semibold">Backend resource usage</h3>
+      <p className={`text-xs ${muted}`}>CPU and memory are for this process. CPU at 100% uses one logical core.</p>
+    </div>
+    <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+      <div><dt className={muted}>Process CPU</dt><dd className="font-semibold tabular-nums">{resources?.cpuPercent == null ? 'Unavailable' : `${resources.cpuPercent}%`}</dd></div>
+      <div><dt className={muted}>Process memory (RSS)</dt><dd className="font-semibold tabular-nums">{resources?.memoryBytes == null ? 'Unavailable' : formatBytes(resources.memoryBytes)}</dd></div>
+      <div><dt className={muted}>Process threads</dt><dd className="font-semibold tabular-nums">{resources?.threads ?? 'Unavailable'}</dd></div>
+      <div><dt className={muted}>Dabba data volume</dt><dd className="font-semibold tabular-nums">{disk ? `${formatBytes(disk.usedBytes)} used` : 'Unavailable'}</dd></div>
+    </dl>
+    {disk && disk.totalBytes > 0 && <div>
+      <meter aria-label="Dabba data volume used" min={0} max={disk.totalBytes} value={disk.usedBytes} className="h-4 w-full" />
+      <p className={`text-xs ${muted}`}>{formatBytes(disk.freeBytes)} available of {formatBytes(disk.totalBytes)}</p>
+    </div>}
+  </div>
 }
 
 function TrafficChart({ traffic }: { traffic: AdminOperationsSnapshot['backend']['traffic'] }) {
