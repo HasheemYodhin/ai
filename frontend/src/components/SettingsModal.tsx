@@ -7,6 +7,8 @@ import { useModels } from '@/hooks/useModels'
 import { useMcpStatus } from '@/hooks/useMcpStatus'
 import { useProviderKeys } from '@/hooks/useProviderKeys'
 import { useAuth, type UserProfile } from '@/hooks/useAuth'
+import { AccountAvatar } from '@/components/AccountAvatar'
+import { AVATAR_COLORS } from '@/lib/avatars'
 import { apiClient } from '@/api/client'
 import { ACCENT_PRESETS, applyAccent, normalizeAccent } from '@/lib/accent'
 import { EFFORT_TIERS, modelDisplayName, providerLabel } from '@/lib/models'
@@ -45,6 +47,7 @@ import {
 
 interface SettingsModalProps {
   isOpen: boolean
+  initialTab?: 'profile'
   onClose: () => void
 }
 
@@ -67,11 +70,11 @@ const TIER_STYLES: Record<string, string> = {
   max: 'bg-accent/15 text-accent',
 }
 
-export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
+export function SettingsModal({ isOpen, initialTab, onClose }: SettingsModalProps) {
   const { settings, replaceSettings } = useSettings()
   const { theme, setTheme } = useTheme()
   const { models, isLoading: modelsLoading, reload: reloadModels } = useModels()
-  const [activeTab, setActiveTab] = useState<TabType>('general')
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab ?? 'general')
   const [navigationOpen, setNavigationOpen] = useState(false)
   const navigationToggle = useRef<HTMLButtonElement>(null)
   const navigationClose = useRef<HTMLButtonElement>(null)
@@ -98,6 +101,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen)
     if (isOpen) {
+      if (initialTab) setActiveTab(initialTab)
       setNavigationOpen(false)
       setLocalSettings(settings)
       setStopInput(settings.stop.join(', '))
@@ -1311,13 +1315,20 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 }
 
 function ProfileTab({ user }: { user: UserProfile }) {
-  const { updateProfile } = useAuth()
+  const { updateProfile, photoUrl, changePhoto } = useAuth()
   const [name, setName] = useState(user.name)
   const [bio, setBio] = useState(user.bio)
+  const [jobTitle, setJobTitle] = useState(user.jobTitle)
+  const [location, setLocation] = useState(user.location)
+  const [avatarColor, setAvatarColor] = useState(user.avatarColor)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
-  const dirty = name.trim() !== user.name || bio.trim() !== user.bio
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoStatus, setPhotoStatus] = useState('')
+  const [photoError, setPhotoError] = useState('')
+  const dirty = name.trim() !== user.name || bio.trim() !== user.bio || jobTitle.trim() !== user.jobTitle
+    || location.trim() !== user.location || avatarColor !== user.avatarColor
   const fieldClass = 'w-full rounded-xl border border-border bg-surface-secondary px-3 py-2.5 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent dark:border-border-dark dark:bg-surface-dark-tertiary dark:text-text-dark-primary'
   const labelClass = 'block text-xs font-semibold text-text-secondary dark:text-text-dark-secondary'
 
@@ -1328,7 +1339,7 @@ function ProfileTab({ user }: { user: UserProfile }) {
     setError('')
     setSaved(false)
     try {
-      await updateProfile({ name: name.trim(), bio: bio.trim() })
+      await updateProfile({ name: name.trim(), bio: bio.trim(), jobTitle: jobTitle.trim(), location: location.trim(), avatarColor })
       setSaved(true)
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Could not save your profile')
@@ -1337,21 +1348,79 @@ function ProfileTab({ user }: { user: UserProfile }) {
     }
   }
 
+  const savePhoto = async (file: File | null) => {
+    setPhotoStatus('')
+    setPhotoError('')
+    if (file && file.size > 5 * 1024 * 1024) {
+      setPhotoError('Choose a photo up to 5 MB.')
+      return
+    }
+    setPhotoBusy(true)
+    try {
+      await changePhoto(file)
+      setPhotoStatus(file ? 'Photo saved' : 'Photo removed')
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : 'Could not change your photo')
+    } finally {
+      setPhotoBusy(false)
+    }
+  }
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} className="space-y-4">
       <div className="flex min-w-0 items-center gap-3">
-        <div aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white" style={{ backgroundColor: user.avatarColor }}>
-          <UserRound className="h-5 w-5" />
-        </div>
+        <AccountAvatar name={name} id={user.id} color={avatarColor} photo={photoUrl} className="h-16 w-16 text-xl" />
         <div className="min-w-0">
-          <p className="break-words text-sm font-semibold">{user.name}</p>
+          <p className="break-words text-sm font-semibold">{name.trim() || user.name}</p>
           <p className="break-all text-xs text-text-secondary dark:text-text-dark-secondary">{user.email}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <label className="relative cursor-pointer text-xs font-semibold text-accent focus-within:ring-2 focus-within:ring-accent">
+              {photoBusy ? 'Saving photo…' : photoUrl ? 'Replace photo' : 'Upload photo'}
+              <input aria-label="Profile photo" type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} className="sr-only"
+                onChange={event => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ''
+                  if (file) void savePhoto(file)
+                }} />
+            </label>
+            {photoUrl && <button type="button" disabled={photoBusy} className="text-xs font-medium hover:underline disabled:opacity-50" onClick={() => void savePhoto(null)}>Remove photo</button>}
+          </div>
+          <p className="mt-1 text-xs text-text-secondary dark:text-text-dark-secondary">JPEG, PNG or WebP up to 5 MB. Photos are cropped to a square.</p>
         </div>
       </div>
+      {photoStatus && <p role="status" className={labelClass}>{photoStatus}</p>}
+      {photoError && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{photoError}</p>}
+      <fieldset disabled={saving} className="space-y-2">
+        <legend className={labelClass}>Initials avatar color</legend>
+        <div className="flex flex-wrap gap-2">
+          {Object.entries({ auto: '', ...AVATAR_COLORS }).map(([color, hex]) => (
+            <label key={color} className="cursor-pointer rounded-full">
+              <input type="radio" name="avatar-color" value={color} className="peer sr-only" checked={avatarColor === (color === 'auto' ? '' : color)}
+                onChange={() => { setAvatarColor(color === 'auto' ? '' : color); setSaved(false) }} />
+              <span className="flex h-8 min-w-8 items-center justify-center rounded-full px-1 text-[10px] capitalize ring-offset-2 ring-offset-surface peer-checked:ring-2 peer-checked:ring-accent peer-focus-visible:outline peer-focus-visible:outline-2 dark:ring-offset-surface-dark-secondary"
+                style={hex ? { backgroundColor: hex } : undefined}>
+                <span className={hex ? 'sr-only' : undefined}>{color === 'auto' ? 'Auto' : color}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <div className="space-y-1.5">
         <label htmlFor="profile-name" className={labelClass}>Display name</label>
         <input id="profile-name" autoComplete="name" required maxLength={100} className={fieldClass}
           value={name} disabled={saving} onChange={event => { setName(event.currentTarget.value); setSaved(false) }} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="space-y-1.5">
+          <span className={labelClass}>Job title (optional)</span>
+          <input autoComplete="organization-title" maxLength={80} className={fieldClass} value={jobTitle} disabled={saving}
+            onChange={event => { setJobTitle(event.currentTarget.value); setSaved(false) }} />
+        </label>
+        <label className="space-y-1.5">
+          <span className={labelClass}>Location (optional)</span>
+          <input maxLength={80} className={fieldClass} value={location} disabled={saving}
+            onChange={event => { setLocation(event.currentTarget.value); setSaved(false) }} />
+        </label>
       </div>
       <div className="space-y-1.5">
         <label htmlFor="profile-bio" className={labelClass}>Bio (optional)</label>
@@ -1361,7 +1430,7 @@ function ProfileTab({ user }: { user: UserProfile }) {
       <dl className="grid grid-cols-2 gap-3 text-sm">
         <div>
           <dt className={labelClass}>Account role</dt>
-          <dd className="mt-1">{user.role === 'admin' ? 'Workspace owner' : 'Member'}</dd>
+          <dd className="mt-1">{user.role === 'admin' ? 'Administrator' : 'Member'}</dd>
         </div>
         <div>
           <dt className={labelClass}>Member since</dt>

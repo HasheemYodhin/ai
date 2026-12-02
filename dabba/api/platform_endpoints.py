@@ -6,11 +6,12 @@ import base64
 import binascii
 import asyncio
 import contextlib
+from io import BytesIO
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +35,7 @@ from dabba.platform import (
     WorktreeService,
 )
 from dabba.platform.core import utc_ms
+from dabba.platform import admin
 from dabba.platform.provider_gateway import ProviderGateway
 from dabba.platform.skill_import import (
     SkillImportError,
@@ -58,6 +60,35 @@ class ProfileUpdateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=100)
     bio: str = Field(max_length=280)
+    jobTitle: Optional[str] = Field(default=None, max_length=80)
+    location: Optional[str] = Field(default=None, max_length=80)
+    avatarColor: Optional[str] = Field(default=None, max_length=16)
+
+
+class AccountAccessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["promote", "demote", "suspend", "reactivate"]
+
+
+MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
+
+
+def _normalize_profile_photo(data: bytes) -> bytes:
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as source:
+            if source.width * source.height > 16_000_000:
+                raise ValueError("Photo exceeds 16 megapixels")
+            if getattr(source, "is_animated", False):
+                raise ValueError("Choose a still photo")
+            image = ImageOps.fit(ImageOps.exif_transpose(source), (256, 256)).convert("RGBA")
+            output = BytesIO()
+            image.save(output, format="WEBP", quality=86)
+            return output.getvalue()
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Choose a valid JPEG, PNG or WebP photo under 16 megapixels") from exc
 
 
 class TaskCreateRequest(BaseModel):
@@ -1634,12 +1665,78 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         user = getattr(request.state, "dabba_user", None) or current_user(authorization)
         try:
             profile = await asyncio.to_thread(
-                identity.update_profile, user["id"], body.name, body.bio
+                identity.update_profile, user["id"], body.name, body.bio,
+                job_title=body.jobTitle, location=body.location, avatar_color=body.avatarColor,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         response.headers["Cache-Control"] = "no-store"
         return profile
+
+    @router.get("/identity/me/photo")
+    def get_profile_photo(user: Dict[str, Any] = Depends(verified_user)):
+        photo = identity.profile_photo(user["id"])
+        if photo is None:
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        return Response(photo, media_type="image/webp", headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    @router.put("/identity/me/photo", status_code=204)
+    async def put_profile_photo(request: Request, user: Dict[str, Any] = Depends(verified_user)):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_PROFILE_PHOTO_BYTES:
+                raise HTTPException(status_code=413, detail="Choose a photo up to 5 MB")
+            data.extend(chunk)
+        try:
+            photo = await asyncio.to_thread(_normalize_profile_photo, data)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await asyncio.to_thread(identity.set_profile_photo, user["id"], photo)
+        return Response(status_code=204)
+
+    @router.delete("/identity/me/photo", status_code=204)
+    def remove_profile_photo(user: Dict[str, Any] = Depends(verified_user)):
+        identity.set_profile_photo(user["id"], None)
+        return Response(status_code=204)
+
+    def administrator(response: Response, user: Dict[str, Any] = Depends(verified_user)):
+        if user["role"] != "admin":
+            raise HTTPException(status_code=403, detail="Administrator access is required")
+        response.headers["Cache-Control"] = "no-store"
+        return user
+
+    @router.get("/admin/overview", dependencies=[Depends(administrator)])
+    def admin_overview():
+        return admin.overview(identity.store)
+
+    @router.get("/admin/accounts", dependencies=[Depends(administrator)])
+    def admin_accounts(
+        search: str = Query("", max_length=120),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(25, ge=1, le=100),
+    ):
+        return admin.list_accounts(identity.store, search, offset, limit)
+
+    @router.get("/admin/activity", dependencies=[Depends(administrator)])
+    def admin_activity(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+        return admin.list_activity(identity.store, offset, limit)
+
+    @router.patch("/admin/accounts/{account_id}", status_code=204)
+    def admin_account_access(
+        account_id: str, body: AccountAccessRequest, user: Dict[str, Any] = Depends(administrator),
+    ):
+        try:
+            admin.change_access(identity.store, user["id"], account_id, body.action)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Account not found") from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     @router.post("/identity/logout")
     def logout(authorization: Optional[str] = Header(default=None)):

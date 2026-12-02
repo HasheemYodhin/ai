@@ -150,6 +150,9 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT UNIQUE NOT NULL,
     name TEXT NOT NULL,
     bio TEXT NOT NULL DEFAULT '',
+    job_title TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    avatar_color TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'member',
     disabled INTEGER NOT NULL DEFAULT 0,
@@ -165,6 +168,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_seen_at INTEGER NOT NULL,
     revoked_at INTEGER,
     FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS profile_photos (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    image BLOB NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -522,6 +529,9 @@ class PlatformStore:
     # these added here. (table, column, SQL type); names are constants.
     _ADDED_COLUMNS = (
         ("users", "bio", "TEXT NOT NULL DEFAULT ''"),
+        ("users", "job_title", "TEXT NOT NULL DEFAULT ''"),
+        ("users", "location", "TEXT NOT NULL DEFAULT ''"),
+        ("users", "avatar_color", "TEXT NOT NULL DEFAULT ''"),
         ("scheduled_skills", "model", "TEXT"),
         ("scheduled_skills", "time_zone", "TEXT NOT NULL DEFAULT 'UTC'"),
     )

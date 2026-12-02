@@ -254,6 +254,37 @@ export class ApiClient {
     })
   }
 
+  async profilePhoto(signal: AbortSignal): Promise<Blob | null> {
+    const response = await this.platformResponse('/identity/me/photo', { cache: 'no-store', signal })
+    return response.headers.get('Content-Type') === 'image/webp' ? response.blob() : null
+  }
+
+  changeProfilePhoto(photo: File | null): Promise<void> {
+    return this.platformRequest('/identity/me/photo', photo
+      ? { method: 'PUT', body: photo, headers: { 'Content-Type': 'application/octet-stream' } }
+      : { method: 'DELETE' })
+  }
+
+  adminOverview(signal: AbortSignal): Promise<AdminOverview> {
+    return this.platformRequest('/admin/overview', { signal, cache: 'no-store' })
+  }
+
+  adminAccounts(search: string, offset: number, signal: AbortSignal): Promise<{ accounts: AdminAccount[]; hasMore: boolean }> {
+    const query = new URLSearchParams({ search, offset: String(offset) })
+    return this.platformRequest(`/admin/accounts?${query}`, { signal, cache: 'no-store' })
+  }
+
+  adminActivity(offset: number, signal: AbortSignal): Promise<{ events: AdminEvent[]; hasMore: boolean }> {
+    return this.platformRequest(`/admin/activity?offset=${offset}`, { signal, cache: 'no-store' })
+  }
+
+  changeAccountAccess(id: string, action: AdminAction): Promise<void> {
+    return this.platformRequest(`/admin/accounts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action }),
+    })
+  }
+
   private async chatToolsRequest<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(`${this.baseUrl}/v1/conversations${path}`, {
       ...init, headers: this.getPlatformHeaders(), cache: 'no-store',
@@ -307,7 +338,7 @@ export class ApiClient {
     return this.chatToolsRequest(`/recovery?request_id=${encodeURIComponent(requestId)}`)
   }
 
-  private async platformRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  private async platformResponse(path: string, init?: RequestInit): Promise<Response> {
     let response: Response
     try {
       response = await fetch(`${this.baseUrl}/v1/platform${path}`, {
@@ -324,8 +355,12 @@ export class ApiClient {
         : `Platform request failed (${response.status})`
       throw await responseError(response, fallback)
     }
-    if (response.status === 204) return undefined as T
-    return response.json()
+    return response
+  }
+
+  private async platformRequest<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await this.platformResponse(path, init)
+    return response.status === 204 ? undefined as T : response.json()
   }
 
   async listCoworkItems(status?: CoworkStatus): Promise<CoworkItem[]> {
@@ -1337,12 +1372,19 @@ export interface PlatformUser {
   name: string
   email: string
   bio?: string
+  jobTitle?: string
+  location?: string
+  avatarColor?: string
   role: string
   createdAt: number
   updatedAt: number
 }
 
-export type ProfileDetails = { name: string; bio: string }
+export type ProfileDetails = { name: string; bio: string; jobTitle?: string; location?: string; avatarColor?: string }
+export type AdminAction = 'promote' | 'demote' | 'suspend' | 'reactivate'
+export type AdminAccount = Pick<PlatformUser, 'id' | 'name' | 'email' | 'role' | 'createdAt'> & { disabled: boolean }
+export type AdminEvent = { id: number; action: `admin.${AdminAction}`; actor: string | null; target: string | null; createdAt: number }
+export type AdminOverview = { accounts: { total: number; admins: number; suspended: number }; tasks: { status: string; total: number }[] }
 export type CodeExecutionStatus = {
   unavailableReason: string | null
   languages: (string | { id: string; available: boolean })[]

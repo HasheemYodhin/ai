@@ -650,6 +650,8 @@ class SPAStaticFiles(StaticFiles):
         if path.lstrip("/").startswith("share/"):
             response.headers["X-Robots-Tag"] = "noindex"
             response.headers["Referrer-Policy"] = "no-referrer"
+        if path.strip("/") == "admin":
+            response.headers["X-Robots-Tag"] = "noindex"
         return response
 
 

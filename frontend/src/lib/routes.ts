@@ -17,6 +17,7 @@ const VIEW_PATHS: Record<SidebarView, string> = {
   skills: '/skills',
   hooks: '/hooks',
   subagents: '/subagents',
+  admin: '/admin',
 }
 
 const PATH_VIEWS = new Map<string, SidebarView>(

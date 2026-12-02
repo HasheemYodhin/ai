@@ -4,15 +4,24 @@ import { expect, test, type Page } from '@playwright/test'
 // Clear History must all go through the server. The API is mocked.
 async function openSettings(page: Page, deletes: string[]) {
   let remaining = ['c1', 'c2', 'c3']
-  let user = { id: 'u1', name: 'Test User', email: 'user@example.com', role: 'admin', createdAt: 0, updatedAt: 0, bio: '' }
+  let photo: Buffer | null = null
+  let user = { id: 'u1', name: 'Test User', email: 'user@example.com', role: 'admin', createdAt: 0, updatedAt: 0, bio: '', jobTitle: '', location: '', avatarColor: '' }
   await page.addInitScript(() => localStorage.setItem('dabba-session-token', 'test-session'))
   await page.route('**/v1/**', async route => {
     const request = route.request()
     const url = request.url()
+    if (url.endsWith('/identity/me/photo')) {
+      if (request.method() === 'PUT') {
+        photo = request.postDataBuffer()
+        return route.fulfill({ status: 204 })
+      }
+      if (request.method() === 'DELETE') photo = null
+      return route.fulfill(photo ? { contentType: 'image/webp', body: photo } : { status: 204 })
+    }
     if (url.includes('/identity/me')) {
       if (request.method() === 'PATCH') {
-        const { name, bio } = request.postDataJSON()
-        user = { ...user, name, bio }
+        const { name, bio, jobTitle, location, avatarColor } = request.postDataJSON()
+        user = { ...user, name, bio, jobTitle, location, avatarColor }
       }
       return route.fulfill({ json: user })
     }
@@ -77,23 +86,38 @@ async function openSettingsFromAccount(page: Page, name: string) {
   if (await navigation.isVisible()) await navigation.click()
 }
 
-test('Profile saves the display name and bio and restores them after a reload', async ({ page }) => {
+test('Profile persists account details, avatar color and a removable photo', async ({ page }) => {
   await openSettings(page, [])
   await page.getByRole('button', { name: 'Profile', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog.getByText('user@example.com')).toBeVisible()
-  await expect(dialog.getByText('Workspace owner')).toBeVisible()
+  await expect(dialog.getByText('Administrator', { exact: true })).toBeVisible()
   const save = dialog.getByRole('button', { name: 'Save profile' })
   await expect(save).toBeDisabled()
   await dialog.getByLabel('Display name').fill('Updated User')
   await dialog.getByLabel('Bio (optional)').fill('Building with Dabba')
+  await dialog.getByLabel('Job title (optional)').fill('Developer')
+  await dialog.getByLabel('Location (optional)').fill('Bengaluru')
+  await dialog.getByRole('radio', { name: 'blue' }).focus()
+  await page.keyboard.press('Space')
   await save.click()
   await expect(dialog.getByRole('status')).toHaveText('Profile saved')
+  const image = await page.evaluate(() => document.createElement('canvas').toDataURL('image/webp').split(',')[1])
+  await dialog.getByLabel('Profile photo').setInputFiles({ name: 'profile.webp', mimeType: 'image/webp', buffer: Buffer.from(image, 'base64') })
+  await expect(dialog.getByText('Photo saved', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Replace photo')).toBeVisible()
   await page.reload()
   await openSettingsFromAccount(page, 'Updated User')
   await page.getByRole('button', { name: 'Profile', exact: true }).click()
   await expect(dialog.getByLabel('Display name')).toHaveValue('Updated User')
   await expect(dialog.getByLabel('Bio (optional)')).toHaveValue('Building with Dabba')
+  await expect(dialog.getByLabel('Job title (optional)')).toHaveValue('Developer')
+  await expect(dialog.getByLabel('Location (optional)')).toHaveValue('Bengaluru')
+  await expect(dialog.getByRole('radio', { name: 'blue' })).toBeChecked()
+  await expect(dialog.locator('img[src^="blob:"]')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Remove photo' }).click()
+  await expect(dialog.getByText('Photo removed', { exact: true })).toBeVisible()
+  await expect(dialog.locator('img[src^="blob:"]')).toHaveCount(0)
 })
 
 test('Usage shows what the server recorded, not an empty browser copy', async ({ page }) => {

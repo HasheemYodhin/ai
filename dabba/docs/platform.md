@@ -41,6 +41,23 @@ GET /v1/platform/capabilities
 
 The complete interactive schema is available at `/docs`.
 
+## Profiles and administration
+
+Open **Profile** from the account menu to edit your display name, bio, job title,
+location, and initials avatar color. Upload, replace, or remove a profile photo
+from the same panel. Photos are stored with the account, cropped to 256 × 256
+pixels, and available only through the signed-in user's profile endpoint. The
+server accepts still JPEG, PNG, and WebP files up to 5 MB.
+
+Administrators can open **Admin site** from the account menu or navigate to
+`/admin`. The site shows installation-wide account and background task counts,
+a searchable account directory, and an audit log of role and account status
+changes. Administrators can promote, demote, suspend, or reactivate other
+accounts. These changes revoke the affected account's existing sessions.
+The first account created on an empty installation has the administrator role.
+
+## Cowork and scheduled skills
+
 Cowork is exposed at `/v1/platform/cowork/items`. Scheduled Skills are exposed
 at `/v1/platform/scheduled-skills`; the API process checks due schedules every
 30 seconds and executes them through the configured model provider.

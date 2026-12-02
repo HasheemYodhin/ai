@@ -6,13 +6,14 @@ import { cn } from '@/lib/utils'
 import {
   SquarePen, PanelLeftClose, Settings, Search, Ghost, LogOut, MoreHorizontal,
   MessageSquare, Folder, Bot, Wrench, Plug, BookOpen, Telescope, FolderPlus,
-  ChevronDown, X, BriefcaseBusiness, CalendarClock, ListChecks, Webhook, Lock,
+  ChevronDown, X, BriefcaseBusiness, CalendarClock, ListChecks, Webhook, Lock, UserRound, ShieldCheck,
 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { useMcpStatus } from '@/hooks/useMcpStatus'
 import type { ProjectInput } from '@/hooks/useProjects'
 import type { SidebarView } from '@/App'
 import { ADMIN_ONLY_VIEWS } from '@/lib/adminViews'
+import { AccountAvatar } from '@/components/AccountAvatar'
 
 const PRIMARY_VIEWS: SidebarView[] = ['chat', 'projects', 'cowork', 'agents']
 import logo from '../icon.svg'
@@ -34,7 +35,7 @@ interface SidebarProps {
   onCreateProject: (input: ProjectInput) => string
   onNew: () => void
   onNewTemporary: () => void
-  onOpenSettings: () => void
+  onOpenSettings: (entry: 'settings' | 'profile') => void
   onStartResearch: () => void
 }
 
@@ -58,7 +59,7 @@ export function Sidebar({
   onOpenSettings,
   onStartResearch,
 }: SidebarProps) {
-  const { currentUser, isAdmin, logout } = useAuth()
+  const { currentUser, isAdmin, photoUrl, logout } = useAuth()
   const [projectModalOpen, setProjectModalOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -135,8 +136,6 @@ export function Sidebar({
     onChangeView(nextView)
     if (isOpen && !window.matchMedia('(min-width: 768px)').matches) onToggle()
   }
-
-  const initials = currentUser?.name.trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase()).join('') || '?'
 
   return (
     <>
@@ -349,12 +348,8 @@ export function Sidebar({
             aria-expanded={profileMenuOpen}
             className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-tertiary dark:hover:bg-surface-dark-tertiary transition-colors"
           >
-            <div
-              className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-medium flex-shrink-0"
-              style={{ background: currentUser?.avatarColor ?? '#c96442' }}
-            >
-              {initials}
-            </div>
+            <AccountAvatar name={currentUser?.name ?? 'Guest'} id={currentUser?.id ?? ''} color={currentUser?.avatarColor}
+              photo={photoUrl} className="h-7 w-7 text-xs" />
             <span className="flex-1 text-left text-sm font-medium text-text-primary dark:text-text-dark-primary truncate">
               {currentUser?.name ?? 'Guest'}
             </span>
@@ -364,11 +359,23 @@ export function Sidebar({
           {profileMenuOpen && (
             <div className="absolute bottom-full left-3 right-3 mb-1 rounded-xl bg-surface dark:bg-surface-dark-secondary border border-border dark:border-border-dark shadow-lg py-1 animate-fade-in">
               <button
-                onClick={() => { setProfileMenuOpen(false); onOpenSettings() }}
+                onClick={() => { setProfileMenuOpen(false); onOpenSettings('profile') }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm text-text-primary transition-colors hover:bg-surface-tertiary dark:text-text-dark-primary dark:hover:bg-surface-dark-tertiary"
+              >
+                <UserRound className="w-4 h-4" /> Profile
+              </button>
+              <button
+                onClick={() => { setProfileMenuOpen(false); onOpenSettings('settings') }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm text-text-primary dark:text-text-dark-primary hover:bg-surface-tertiary dark:hover:bg-surface-dark-tertiary transition-colors"
               >
                 <Settings className="w-4 h-4" /> Settings
               </button>
+              {isAdmin && <button
+                onClick={() => { setProfileMenuOpen(false); navigateFromSidebar('admin') }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm text-text-primary transition-colors hover:bg-surface-tertiary dark:text-text-dark-primary dark:hover:bg-surface-dark-tertiary"
+              >
+                <ShieldCheck className="w-4 h-4" /> Admin site
+              </button>}
               <button
                 onClick={() => { setProfileMenuOpen(false); logout() }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm text-red-500 hover:bg-red-500/10 transition-colors"

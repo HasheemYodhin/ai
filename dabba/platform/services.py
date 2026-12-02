@@ -714,6 +714,7 @@ class IdentityService:
     """Server-side users and bearer sessions using PBKDF2-HMAC-SHA256."""
 
     ITERATIONS = 310_000
+    AVATAR_COLORS = {"clay", "green", "blue", "violet", "pink", "slate"}
 
     def __init__(self, store: Optional[PlatformStore] = None):
         self.store = store or get_platform_store()
@@ -809,6 +810,11 @@ class IdentityService:
         session_id = new_id("session")
         oldest_tiebreaker = "id" if self.store.postgres_url else "rowid"
         with self.store.transaction() as conn:
+            if not conn.execute(
+                "SELECT id FROM users WHERE id=? AND disabled=0 AND password_hash=?",
+                (row["id"], row["password_hash"]),
+            ).fetchone():
+                raise ValueError("Invalid email or password")
             # Installs created before "first account = owner" may have no
             # owner at all; the oldest account claims it on its next login.
             conn.execute(
@@ -869,16 +875,42 @@ class IdentityService:
                 (utc_ms(), token_hash),
             )
 
-    def update_profile(self, user_id: str, name: str, bio: str) -> Dict[str, Any]:
+    def update_profile(
+        self, user_id: str, name: str, bio: str, *,
+        job_title: Optional[str] = None, location: Optional[str] = None,
+        avatar_color: Optional[str] = None,
+    ) -> Dict[str, Any]:
         name, bio = name.strip(), bio.strip()
         if not name:
             raise ValueError("Display name is required")
+        if avatar_color is not None and avatar_color not in self.AVATAR_COLORS | {""}:
+            raise ValueError("Choose an available avatar color")
         with self.store.transaction() as conn:
             conn.execute(
-                "UPDATE users SET name=?, bio=?, updated_at=? WHERE id=?",
-                (name, bio, utc_ms(), user_id),
+                """UPDATE users SET name=?, bio=?, job_title=COALESCE(?, job_title),
+                   location=COALESCE(?, location), avatar_color=COALESCE(?, avatar_color),
+                   updated_at=? WHERE id=?""",
+                (name, bio, job_title.strip() if job_title is not None else None,
+                 location.strip() if location is not None else None,
+                 avatar_color, utc_ms(), user_id),
             )
         return self.get_user(user_id)
+
+    def profile_photo(self, user_id: str) -> Optional[bytes]:
+        row = self.store.fetchone("SELECT image FROM profile_photos WHERE user_id=?", (user_id,))
+        return bytes(row["image"]) if row else None
+
+    def set_profile_photo(self, user_id: str, image: Optional[bytes]) -> None:
+        with self.store.transaction() as conn:
+            if image is None:
+                conn.execute("DELETE FROM profile_photos WHERE user_id=?", (user_id,))
+            else:
+                conn.execute(
+                    """INSERT INTO profile_photos (user_id, image) VALUES (?, ?)
+                       ON CONFLICT (user_id) DO UPDATE SET image=excluded.image""",
+                    (user_id, image),
+                )
+            conn.execute("UPDATE users SET updated_at=? WHERE id=?", (utc_ms(), user_id))
 
     def get_user(self, user_id: str) -> Dict[str, Any]:
         row = self.store.fetchone("SELECT * FROM users WHERE id=?", (user_id,))
@@ -893,6 +925,9 @@ class IdentityService:
             "email": row["email"],
             "name": row["name"],
             "bio": row["bio"],
+            "jobTitle": row["job_title"],
+            "location": row["location"],
+            "avatarColor": row["avatar_color"],
             "role": row["role"],
             "disabled": bool(row["disabled"]),
             "createdAt": row["created_at"],

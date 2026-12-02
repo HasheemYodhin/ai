@@ -27,6 +27,7 @@ import { useProcessNotifications } from '@/hooks/useRunNotifications'
 import { CheckCircle2, XCircle, X } from 'lucide-react'
 import { TaskCenterPage } from '@/components/TaskCenterPage'
 import { AdminOnlyNotice } from '@/components/AdminOnlyNotice'
+import { AdminSite } from '@/components/AdminSite'
 import { ADMIN_ONLY_VIEWS, ADMIN_VIEW_LABELS } from '@/lib/adminViews'
 import type { ActiveMode } from '@/components/PlusMenu'
 import type { SendMessageOptions, Message } from '@/types'
@@ -36,7 +37,7 @@ import { cn } from '@/lib/utils'
 import { apiClient } from '@/api/client'
 import { parsePath, pathFor } from '@/lib/routes'
 
-export type SidebarView = 'chat' | 'projects' | 'cowork' | 'scheduled-skills' | 'tasks' | 'agents' | 'tools' | 'connectors' | 'skills' | 'hooks' | 'subagents'
+export type SidebarView = 'chat' | 'projects' | 'cowork' | 'scheduled-skills' | 'tasks' | 'agents' | 'tools' | 'connectors' | 'skills' | 'hooks' | 'subagents' | 'admin'
 
 function isMobileLayout() {
   return !window.matchMedia('(min-width: 768px)').matches
@@ -45,7 +46,7 @@ function isMobileLayout() {
 function ChatApp() {
   const { currentUser, isAdmin } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(() => !isMobileLayout())
-  const [isSettingsOpen, setSettingsOpen] = useState(false)
+  const [settingsEntry, setSettingsEntry] = useState<'settings' | 'profile' | null>(null)
   // The URL decides the first view and which chat to reopen (see lib/routes.ts).
   const [initialRoute] = useState(() => parsePath(window.location.pathname))
   const [view, setView] = useState<SidebarView>(initialRoute.view)
@@ -360,6 +361,15 @@ function ChatApp() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [messages.length])
 
+  if (view === 'admin') {
+    if (isAdmin) return <AdminSite onBack={() => setView('chat')} onOpenTasks={() => setView('tasks')} onOpenConnectors={() => setView('connectors')} />
+    return <main className="flex h-full flex-col items-center justify-center gap-3 bg-surface px-6 text-center text-text-primary dark:bg-surface-dark dark:text-text-dark-primary">
+      <h1 className="text-xl font-semibold">Administrator access is required</h1>
+      <p className="text-sm">The admin site is available to Dabba administrators.</p>
+      <button className="text-sm font-semibold text-accent hover:underline" onClick={() => setView('chat')}>Back to workspace</button>
+    </main>
+  }
+
   return (
     <div className="flex h-full overflow-hidden bg-surface-secondary dark:bg-surface-dark relative">
       {processNotices.length > 0 && (
@@ -405,8 +415,8 @@ function ChatApp() {
           handleNewTemporaryChat()
           closeMobileSidebar()
         }}
-        onOpenSettings={() => {
-          setSettingsOpen(true)
+        onOpenSettings={entry => {
+          setSettingsEntry(entry)
           closeMobileSidebar()
         }}
         onStartResearch={() => {
@@ -531,8 +541,9 @@ function ChatApp() {
         {isAdmin && view === 'subagents' && <div className="flex-1 min-h-0"><SubagentsPage /></div>}
       </main>
       <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        isOpen={settingsEntry !== null}
+        initialTab={settingsEntry === 'profile' ? 'profile' : undefined}
+        onClose={() => setSettingsEntry(null)}
       />
     </div>
   )
