@@ -11,7 +11,7 @@ import logging
 import os
 import time
 import uuid
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from pathlib import Path
 from typing import List, Optional
 
@@ -29,6 +29,7 @@ from dabba.api.chat_endpoints import create_chat_router
 from dabba.api.embedding_endpoints import create_embedding_router
 from dabba.api.model_endpoints import create_model_router
 from dabba.platform.postgres import close_postgres_pool, database_url
+from dabba.api.runtime_monitor import RuntimeMonitor
 
 
 class ModelEngine:
@@ -749,6 +750,8 @@ def create_app(
         version="0.1.0",
         lifespan=lifespan,
     )
+    runtime_monitor = RuntimeMonitor()
+    app.state.runtime_monitor = runtime_monitor
 
     import logging as py_logging
 
@@ -938,12 +941,21 @@ def create_app(
             request = Request(scope)
             request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
             start = time.perf_counter()
+            path = scope["path"].rstrip("/")
+            monitor_request = (
+                path.startswith("/v1/") and path not in {"/v1/platform/admin/operations", "/v1/platform/admin/database"}
+            )
+            response_started = False
 
             async def trace_response(message):
+                nonlocal response_started
                 if message["type"] == "http.response.start":
+                    response_started = True
                     headers = MutableHeaders(scope=message)
                     headers["X-Request-ID"] = request_id
                     duration_ms = (time.perf_counter() - start) * 1000
+                    if monitor_request:
+                        runtime_monitor.record(message["status"], duration_ms)
                     if telemetry:
                         telemetry.record_http(
                             request.method,
@@ -967,6 +979,15 @@ def create_app(
                         )
                 await send(message)
 
+            @contextmanager
+            def track_errors():
+                try:
+                    yield
+                except Exception:
+                    if monitor_request and not response_started:
+                        runtime_monitor.record(500, (time.perf_counter() - start) * 1000)
+                    raise
+
             span = (
                 telemetry.span(
                     "http.request",
@@ -979,12 +1000,11 @@ def create_app(
                 if telemetry
                 else nullcontext()
             )
-            with span:
+            with span, track_errors():
                 rejected = await protect_api(request)
                 if rejected is not None:
                     await rejected(scope, receive, trace_response)
                     return
-                path = scope["path"].rstrip("/")
                 group = None
                 if low_memory and request.method == "POST":
                     if path in generation_paths:

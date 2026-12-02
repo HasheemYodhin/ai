@@ -62,6 +62,20 @@ empty installation has the administrator role.
   revoke a specific session for another account.
 - **Task monitor** filters installation-wide tasks by status and shows their
   owner, timestamps, and progress. Task input, output, and error bodies stay private.
+- **Operations** combines database checks with backend uptime, version, local
+  model load state, API response counts, 5xx errors, and average time to
+  response headers. Traffic is aggregated into the most recent 15 one-minute
+  buckets for the backend process that serves the request. The history resets
+  on restart and excludes monitoring polls. The dashboard refreshes every 30
+  seconds while open.
+- **Database** checks the configured database every 30 seconds while the view
+  is open. SQLite shows the platform and conversation stores, file sizes,
+  journal mode, and platform volume space. PostgreSQL shows connection health,
+  database size, and client connection count when the database exposes them.
+  The view uses read-only probes. If a probe request fails, any previous reading
+  is marked as stale. Administrators need a working session to open the view.
+  The existing `/ready` endpoint provides a basic platform storage check
+  for monitors outside the admin console.
 - **Audit log** records sign-ins through the administrator form, session
   revocations, and changes to account access.
 

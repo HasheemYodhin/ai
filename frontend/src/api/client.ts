@@ -270,6 +270,14 @@ export class ApiClient {
     return this.platformRequest('/admin/overview', { signal, cache: 'no-store' })
   }
 
+  adminDatabase(signal: AbortSignal): Promise<AdminDatabaseSnapshot> {
+    return this.platformRequest('/admin/database', { signal, cache: 'no-store' })
+  }
+
+  adminOperations(signal: AbortSignal): Promise<AdminOperationsSnapshot> {
+    return this.platformRequest('/admin/operations', { signal, cache: 'no-store' })
+  }
+
   adminAccounts(search: string, offset: number, signal: AbortSignal): Promise<{ accounts: AdminAccount[]; hasMore: boolean }> {
     const query = new URLSearchParams({ search, offset: String(offset) })
     return this.platformRequest(`/admin/accounts?${query}`, { signal, cache: 'no-store' })
@@ -1401,6 +1409,34 @@ export type AdminEvent = { id: number; action: `admin.${AdminAction | 'login' | 
 export type AdminSession = { id: string; userId: string; email: string; createdAt: number; lastSeenAt: number; expiresAt: number }
 export type AdminTask = { id: string; kind: string; status: string; progress: number; owner: string | null; createdAt: number; updatedAt: number }
 export type AdminOverview = { accounts: { total: number; admins: number; suspended: number }; activeSessions: number; tasks: { status: string; total: number }[] }
+export type AdminDatabaseStatus = 'healthy' | 'degraded' | 'unavailable' | 'not_initialized'
+export type AdminOperationsSnapshot = {
+  database: AdminDatabaseSnapshot
+  backend: {
+    version: string
+    localModelLoaded: boolean
+    uptimeSeconds: number
+    requests: number
+    serverErrors: number
+    averageResponseMs: number | null
+    traffic: { startedAt: number; requests: number; serverErrors: number }[]
+  }
+}
+export type AdminDatabaseSnapshot = {
+  engine: 'sqlite' | 'postgresql'
+  status: Exclude<AdminDatabaseStatus, 'not_initialized'>
+  checkedAt: number
+  databases: {
+    label: string
+    status: AdminDatabaseStatus
+    latencyMs?: number
+    sizeBytes?: number | null
+    walBytes?: number | null
+    journalMode?: string
+    connections?: number
+  }[]
+  storage: { totalBytes: number; freeBytes: number } | null
+}
 export type CodeExecutionStatus = {
   unavailableReason: string | null
   languages: (string | { id: string; available: boolean })[]

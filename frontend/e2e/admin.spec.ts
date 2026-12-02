@@ -3,6 +3,85 @@ import { expect, test } from '@playwright/test'
 const owner = { id: 'owner', name: 'Hannah Owner', email: 'owner@example.test', role: 'admin', createdAt: 1762000000000, updatedAt: 1762000000000 }
 const member = { id: 'member', name: 'Casey Member', email: 'member@example.test', role: 'member', createdAt: 1762000000000, updatedAt: 1762000000000 }
 
+test('operations dashboard displays backend traffic and database health', async ({ page }) => {
+  let reachable = true
+  await page.addInitScript(() => localStorage.setItem('dabba-session-token', 'fixture-session'))
+  await page.route('**/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/identity/me')) return route.fulfill({ json: owner })
+    if (path.endsWith('/admin/overview')) {
+      return route.fulfill({ json: { accounts: { total: 1, admins: 1, suspended: 0 }, activeSessions: 1, tasks: [] } })
+    }
+    if (path.endsWith('/admin/operations')) {
+      if (!reachable) return route.fulfill({ status: 503 })
+      return route.fulfill({ json: {
+        backend: {
+          version: '0.1.0', localModelLoaded: false, uptimeSeconds: 180, requests: 12, serverErrors: 2,
+          averageResponseMs: 33.2, traffic: [{ startedAt: owner.createdAt, requests: 12, serverErrors: 2 }],
+        },
+        database: {
+          engine: 'postgresql', status: 'healthy', checkedAt: owner.createdAt,
+          databases: [{ label: 'Dabba database', status: 'healthy', connections: 3 }], storage: null,
+        },
+      } })
+    }
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Open Operations' }).click()
+  await expect(page.getByRole('heading', { name: 'Backend' })).toBeVisible()
+  await expect(page.getByText('33.2 ms')).toBeVisible()
+  await expect(page.getByRole('list', { name: 'API responses by minute' })).toContainText('12 responses · 2 server errors')
+  await expect(page.getByRole('heading', { name: 'PostgreSQL' })).toBeVisible()
+  await expect(page.getByText('Database client connections')).toBeVisible()
+  reachable = false
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByRole('alert')).toContainText('could not get a fresh reading')
+  await expect(page.getByText('Last reading · v0.1.0', { exact: false })).toBeVisible()
+  await expect(page.getByText('Last reading · Healthy')).toBeVisible()
+})
+
+test('database monitoring refreshes and labels an old reading when the API fails', async ({ page }) => {
+  let probes = 0
+  let reachable = true
+  await page.addInitScript(() => localStorage.setItem('dabba-session-token', 'fixture-session'))
+  await page.clock.install()
+  await page.route('**/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/identity/me')) return route.fulfill({ json: owner })
+    if (path.endsWith('/admin/overview')) {
+      return route.fulfill({ json: { accounts: { total: 1, admins: 1, suspended: 0 }, activeSessions: 1, tasks: [] } })
+    }
+    if (path.endsWith('/admin/database')) {
+      probes++
+      if (!reachable) return route.fulfill({ status: 503, json: { detail: 'internal fixture error' } })
+      return route.fulfill({ json: {
+        engine: 'sqlite', status: 'healthy', checkedAt: 1762000000000,
+        databases: [{ label: 'Platform', status: 'healthy', latencyMs: 1.5, sizeBytes: 1024, journalMode: 'wal' }],
+        storage: { totalBytes: 1024 ** 3, freeBytes: 512 * 1024 ** 2 },
+      } })
+    }
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Database', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'SQLite' })).toBeVisible()
+  await expect(page.getByText('1.5 ms', { exact: true })).toBeVisible()
+  await expect(page.getByRole('meter', { name: 'Platform storage used' })).toBeVisible()
+  const initialProbes = probes
+  reachable = false
+  await page.clock.fastForward(30_000)
+  await expect(page.getByRole('alert')).toContainText('could not get a fresh reading')
+  await expect(page.getByText('Last reading · Healthy')).toBeVisible()
+  reachable = true
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByText('Last reading · Healthy')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(probes).toBe(initialProbes + 2)
+})
+
 test('administrator opens the site, searches accounts and confirms a suspension', async ({ page }) => {
   let suspended = false
   let mutations = 0

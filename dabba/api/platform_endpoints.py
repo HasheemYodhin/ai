@@ -36,6 +36,7 @@ from dabba.platform import (
 )
 from dabba.platform.core import utc_ms
 from dabba.platform import admin
+from dabba.platform.database_monitor import database_snapshot
 from dabba.platform.services import TASK_STATES
 from dabba.platform.provider_gateway import ProviderGateway
 from dabba.platform.skill_import import (
@@ -1722,6 +1723,25 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
     @router.get("/admin/overview", dependencies=[Depends(administrator)])
     def admin_overview():
         return admin.overview(identity.store)
+
+    @router.get("/admin/database", dependencies=[Depends(administrator)])
+    def admin_database():
+        from dabba.api.conversations_endpoints import DB_PATH
+
+        return database_snapshot(identity.store, DB_PATH)
+
+    @router.get("/admin/operations", dependencies=[Depends(administrator)])
+    def admin_operations(request: Request):
+        state = request.app.state
+        database = admin_database()
+        return {
+            "database": database,
+            "backend": {
+                "version": request.app.version,
+                "localModelLoaded": getattr(state.model_engine, "model", None) is not None,
+                **state.runtime_monitor.snapshot(),
+            },
+        }
 
     @router.get("/admin/accounts", dependencies=[Depends(administrator)])
     def admin_accounts(

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, KeyRound, LayoutDashboard, LogOut, Plug, RefreshCw, Search, ShieldCheck, UserRound, Users } from 'lucide-react'
+import { Activity, ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, Database, KeyRound, LayoutDashboard, LogOut, Plug, RefreshCw, Search, ShieldCheck, UserRound, Users } from 'lucide-react'
+import { DatabaseMonitor } from '@/components/DatabaseMonitor'
+import { OperationsDashboard } from '@/components/OperationsDashboard'
 import { apiClient, HttpResponseError, type AdminAccount, type AdminAction, type AdminEvent, type AdminOverview, type AdminSession, type AdminTask } from '@/api/client'
 import { AccountAvatar } from '@/components/AccountAvatar'
 import { useAuth } from '@/hooks/useAuth'
@@ -7,12 +9,15 @@ import { cn } from '@/lib/utils'
 
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'operations', label: 'Operations', icon: Activity },
   { id: 'accounts', label: 'Accounts', icon: Users },
   { id: 'sessions', label: 'Sessions', icon: KeyRound },
   { id: 'tasks', label: 'Task monitor', icon: Activity },
+  { id: 'database', label: 'Database', icon: Database },
   { id: 'activity', label: 'Audit log', icon: ClipboardList },
 ] as const
 type Section = typeof sections[number]['id']
+const isMonitor = (section: Section) => section === 'database' || section === 'operations'
 type Data =
   | { section: 'overview'; overview: AdminOverview }
   | { section: 'accounts'; accounts: AdminAccount[]; hasMore: boolean }
@@ -60,6 +65,7 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
   const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
+    if (isMonitor(section)) return
     const controller = new AbortController()
     const signal = controller.signal
     const load = async (): Promise<Data> => {
@@ -142,12 +148,16 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
             <h1 className="text-2xl font-semibold tracking-tight">{sections.find(item => item.id === section)?.label}</h1>
             <p className={`mt-1 text-sm ${muted}`}>{{
               overview: 'Monitor this Dabba installation and open workspace tools.',
+              operations: 'View backend traffic and database health together.',
               accounts: 'Find accounts and manage their access to this installation.',
               sessions: 'Review active sessions and sign out a selected session for another account.',
               tasks: 'Monitor background tasks across this installation.',
+              database: 'Check the database used by this Dabba installation.',
               activity: 'Review administrator sign-ins and changes to account access.',
             }[section]}</p>
           </div>
+          {section === 'database' && <DatabaseMonitor />}
+          {section === 'operations' && <OperationsDashboard />}
           {section === 'accounts' && <form className="flex max-w-lg flex-wrap gap-2" onSubmit={event => {
             event.preventDefault()
             setSearch(input.trim())
@@ -174,11 +184,11 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
             <button type="button" className={button} onClick={() => refresh(value => value + 1)}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Refresh</button>
           </div>}
           {status && <p role="status" className="text-sm text-accent">{status}</p>}
-          {loading && <p role="status" className={`text-sm ${muted}`}>Loading {section === 'activity' ? 'audit log' : section}…</p>}
-          {!loading && error && <div role="alert" className={`${panel} space-y-3 p-4`}><p className="text-sm">{error}</p><button className={button} onClick={() => refresh(value => value + 1)}>Retry</button></div>}
+          {!isMonitor(section) && loading && <p role="status" className={`text-sm ${muted}`}>Loading {section === 'activity' ? 'audit log' : section}…</p>}
+          {!isMonitor(section) && !loading && error && <div role="alert" className={`${panel} space-y-3 p-4`}><p className="text-sm">{error}</p><button className={button} onClick={() => refresh(value => value + 1)}>Retry</button></div>}
           {!loading && !error && data?.section === section && (
             data.section === 'overview'
-              ? <Overview data={data.overview} onOpenTasks={onOpenTasks} onOpenConnectors={onOpenConnectors} onOpenAccounts={() => setSection('accounts')} onMonitorTasks={() => setSection('tasks')} />
+              ? <Overview data={data.overview} onOpenTasks={onOpenTasks} onOpenConnectors={onOpenConnectors} onOpenAccounts={() => setSection('accounts')} onMonitorTasks={() => setSection('tasks')} onOpenOperations={() => setSection('operations')} />
               : <>
                   {data.section === 'accounts' && <Accounts accounts={data.accounts} currentUserId={currentUser?.id} onAction={(account, action) => { setActionError(''); setPending({ account, action }) }} />}
                   {data.section === 'activity' && <AuditLog events={data.events} />}
@@ -210,12 +220,13 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
   )
 }
 
-function Overview({ data, onOpenTasks, onOpenConnectors, onOpenAccounts, onMonitorTasks }: {
+function Overview({ data, onOpenTasks, onOpenConnectors, onOpenAccounts, onMonitorTasks, onOpenOperations }: {
   data: AdminOverview
   onOpenTasks: () => void
   onOpenConnectors: () => void
   onOpenAccounts: () => void
   onMonitorTasks: () => void
+  onOpenOperations: () => void
 }) {
   const stats = [
     { label: 'Total accounts', value: data.accounts.total, icon: Users },
@@ -241,6 +252,7 @@ function Overview({ data, onOpenTasks, onOpenConnectors, onOpenAccounts, onMonit
       <button className={button} onClick={onMonitorTasks}>Open task monitor</button>
     </section>
     <div className="flex flex-wrap gap-2">
+      <button className={button} onClick={onOpenOperations}><Activity className="h-4 w-4" aria-hidden="true" /> Open Operations</button>
       <button className={button} onClick={onOpenAccounts}><Users className="h-4 w-4" aria-hidden="true" /> Manage accounts</button>
       <button className={button} onClick={onOpenTasks}><ClipboardList className="h-4 w-4" aria-hidden="true" /> My Task Center</button>
       <button className={button} onClick={onOpenConnectors}><Plug className="h-4 w-4" aria-hidden="true" /> My connectors</button>

@@ -181,3 +181,71 @@ def test_admin_task_monitor_filters_and_excludes_payloads(workspace):
     assert task["owner"] == owner["email"]
     assert set(task) == {"id", "kind", "status", "progress", "owner", "createdAt", "updatedAt"}
     assert "private task" not in response.text
+
+
+def test_admin_database_monitor_is_private_and_read_only(workspace, tmp_path, monkeypatch):
+    from dabba.api import conversations_endpoints
+
+    client, identity, owner, member = workspace
+    owner_headers = sign_in(client, owner["email"])
+    member_headers = sign_in(client, member["email"])
+    chat_path = tmp_path / "conversations.db"
+    monkeypatch.setattr(conversations_endpoints, "DB_PATH", chat_path)
+
+    path = f"{ADMIN}/database"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=member_headers).status_code == 403
+    response = client.get(path, headers=owner_headers)
+    assert response.headers["cache-control"] == "no-store"
+    snapshot = response.json()
+    assert snapshot["status"] == "healthy" and snapshot["engine"] == "sqlite"
+    platform, conversations = snapshot["databases"]
+    assert platform["status"] == "healthy"
+    assert platform["journalMode"] == "wal"
+    assert platform["sizeBytes"] == identity.store.path.stat().st_size
+    assert snapshot["storage"]["totalBytes"] > 0
+    assert conversations["status"] == "not_initialized"
+    assert not chat_path.exists()
+
+    conn = sqlite3.connect(chat_path)
+    with conn:
+        conn.execute("CREATE TABLE conversations (id TEXT PRIMARY KEY)")
+    conn.close()
+    initialized = client.get(path, headers=owner_headers).json()["databases"][1]
+    assert initialized["status"] == "healthy" and initialized["sizeBytes"] > 0
+
+    chat_path.write_bytes(b"fixture that is not a SQLite database")
+    degraded = client.get(path, headers=owner_headers)
+    assert degraded.json()["status"] == "degraded"
+    assert degraded.json()["databases"][1]["status"] == "unavailable"
+    assert chat_path.name not in degraded.text
+    assert "fixture that is not" not in degraded.text
+
+
+def test_admin_operations_reports_database_and_backend_without_counting_polls(workspace):
+    client, _, owner, member = workspace
+    owner_headers = sign_in(client, owner["email"])
+    member_headers = sign_in(client, member["email"])
+    path = f"{ADMIN}/operations"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=member_headers).status_code == 403
+
+    @client.app.get("/v1/fixture-error")
+    def fixture_error():
+        raise RuntimeError("private fixture data")
+
+    transport = TestClient(client.app, raise_server_exceptions=False)
+    assert transport.get("/v1/fixture-error", headers=owner_headers).status_code == 500
+    response = client.get(path, headers=owner_headers)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    snapshot = response.json()
+    assert snapshot["database"]["engine"] == "sqlite"
+    backend = snapshot["backend"]
+    assert backend["version"] == client.app.version
+    assert backend["requests"] == 3
+    assert backend["serverErrors"] == 1
+    assert backend["averageResponseMs"] >= 0
+    assert "private fixture data" not in response.text
+    client.get(f"{ADMIN}/database", headers=owner_headers)
+    repeated = client.get(path, headers=owner_headers).json()["backend"]
+    assert repeated["requests"] == backend["requests"]
