@@ -12,7 +12,7 @@ interface UseMcpStatusReturn {
 /** Loads connected MCP servers + tools from /v1/mcp/status. Only fetch when a UI panel needs it. */
 export function useMcpStatus(enabled: boolean): UseMcpStatusReturn {
   const [servers, setServers] = useState<McpServer[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
@@ -21,19 +21,23 @@ export function useMcpStatus(enabled: boolean): UseMcpStatusReturn {
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
-    setIsLoading(true)
-    setError(null)
-
-    apiClient
-      .fetchMcpStatus(controller.signal)
-      .then(data => setServers(data.servers ?? []))
-      .catch(err => {
-        if (err.name === 'AbortError') return
-        setError(err.message ?? 'Failed to load MCP status')
-      })
-      .finally(() => setIsLoading(false))
-
-    return () => controller.abort()
+    let pending = false
+    const refresh = async () => {
+      if (pending) return
+      pending = true
+      try {
+        const data = await apiClient.fetchMcpStatus(controller.signal)
+        if (!controller.signal.aborted) { setServers(data.servers ?? []); setError(null) }
+      } catch (err) {
+        if (!controller.signal.aborted) setError((err as Error).message ?? 'Failed to load MCP status')
+      } finally {
+        pending = false
+        if (!controller.signal.aborted) setIsLoading(false)
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 3000)
+    return () => { controller.abort(); window.clearInterval(timer) }
   }, [enabled, reloadKey])
 
   return { servers, isLoading, error, reload }

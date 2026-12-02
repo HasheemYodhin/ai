@@ -144,6 +144,18 @@ function generatedDocumentBaseName(message: Message, prompt = message.content, g
   return usefulLine?.slice(0, 60) || 'dabba-document'
 }
 
+interface AgentModeOptions {
+  conversationId?: string
+  label: string
+  effort?: string
+  hint?: string
+  allowedTools?: string[]
+  viaVoice?: boolean
+  planMode?: boolean
+  requireMcpScope?: boolean
+  systemPromptOverride?: string
+}
+
 interface UseChatReturn {
   messages: Message[]
   isLoading: boolean
@@ -153,7 +165,7 @@ interface UseChatReturn {
   updateMessage: (id: string, updates: Partial<Message>) => void
   clearMessages: () => void
   sendMessage: (content: string, images?: string[], opts?: SendMessageOptions & { conversationId?: string }) => Promise<void>
-  runAgentMode: (content: string, opts: { conversationId?: string; label: string; effort?: string; hint?: string; allowedTools?: string[]; viaVoice?: boolean }) => Promise<void>
+  runAgentMode: (content: string, opts: AgentModeOptions) => Promise<void>
   generateImage: (prompt: string, conversationId?: string) => Promise<void>
   editMessage: (id: string, content: string) => Promise<void>
   regenerate: (id: string, overrides?: { model?: string; effort?: string }) => Promise<void>
@@ -660,7 +672,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
   // (see client.streamAgent's docstring) — it only sees the latest message,
   // not this hook's full `messages` history, so it's best used for one-off
   // lookups rather than as a drop-in replacement for the normal chat turn.
-  const runAgentMode = useCallback(async (content: string, opts: { conversationId?: string; label: string; effort?: string; hint?: string; allowedTools?: string[]; viaVoice?: boolean; planMode?: boolean }) => {
+  const runAgentMode = useCallback(async (content: string, opts: AgentModeOptions) => {
     if (!content.trim() || isLoading) return
     const conversationId = opts.conversationId ?? activeConversationRef.current ?? '__draft__'
     const documentRequest = documentRequestFor(content, settings.documentTemplate)
@@ -715,10 +727,11 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         conversationId,
         requirePlanApproval: !!(opts.planMode || settings.planModeDefault),
         permissionMode: settings.defaultPermissionMode,
-        systemPrompt: settings.systemPrompt,
+        systemPrompt: opts.systemPromptOverride ?? settings.systemPrompt,
         useToolSearch: settings.useToolSearch,
         maxSteps: settings.maxSteps,
         allowedTools: opts.allowedTools,
+        requireMcpScope: opts.requireMcpScope,
         contextCompactionThreshold: settings.contextCompactionThreshold,
         contextCompactionKeepRecent: settings.contextCompactionKeepRecent,
         onApproval: request => new Promise<boolean>(resolve => {
@@ -753,11 +766,19 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
             steps.push({ tool: c?.name ?? 'tool', detail: summarizeToolArgs(c?.arguments) })
             if (c?.name === 'web_fetch' && typeof c.arguments?.url === 'string' && c.call_id) fetchedUrls.set(c.call_id, c.arguments.url)
             updateMessage(assistantMessage.id, { agentActivity: { label: opts.label, steps: [...steps], done: false } }, conversationId)
+          } else if (event.type === 'tool_denied') {
+            const denied = event.content as { name?: string }
+            const step = [...steps].reverse().find(item => item.tool === denied.name)
+            if (step) { step.success = false; step.detail = 'Approval denied' }
+            updateMessage(assistantMessage.id, { agentActivity: { label: opts.label, steps: [...steps], done: false } }, conversationId)
           } else if (event.type === 'tool_result') {
-            const c = event.content as { tool?: string; success?: boolean; output?: unknown; call_id?: string }
+            const c = event.content as { tool?: string; success?: boolean; output?: unknown; error?: string; call_id?: string }
             // Best-effort match to the most recent step for this tool name.
             const idx = steps.map((s, i) => ({ s, i })).reverse().find(({ s }) => s.tool === c?.tool)?.i
-            if (idx != null) steps[idx] = { ...steps[idx], success: c?.success }
+            if (idx != null) steps[idx] = {
+              ...steps[idx], success: c?.success,
+              ...(c.tool?.startsWith('mcp__') ? { detail: String(c.success ? c.output ?? 'Completed' : c.error ?? 'Failed').slice(0, 220) } : {}),
+            }
             if (!isResearch && c?.success && (c.tool === 'web_search' || c.tool === 'web_fetch')) {
               let output = c.output
               if (typeof output === 'string') {

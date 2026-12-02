@@ -25,8 +25,6 @@ except ImportError:
     )
     sys.exit(1)
 
-from dabba.tools.web_tools import search_web, fetch_url
-
 # Initialize FastMCP Server
 mcp = FastMCP("LinkedIn")
 
@@ -137,6 +135,8 @@ async def search_linkedin(query: str, category: str = "people") -> str:
         domain_query = f'site:linkedin.com "{query}"'
 
     try:
+        from dabba.tools.web_tools import search_web
+
         # Perform Google search using the built-in search tool
         results = search_web(domain_query, num_results=6)
         if not results or (
@@ -157,8 +157,8 @@ async def search_linkedin(query: str, category: str = "people") -> str:
             md.append(f"   _{snippet}_\n")
 
         return "\n".join(md)
-    except Exception as e:
-        return f"Failed to perform LinkedIn search: {str(e)}"
+    except Exception:
+        return "LinkedIn public search could not be completed."
 
 
 @mcp.tool()
@@ -175,6 +175,8 @@ async def get_linkedin_profile(profile_url: str) -> str:
         return "Error: Please provide a valid LinkedIn profile or company URL."
 
     try:
+        from dabba.tools.web_tools import fetch_url, search_web
+
         # Fetch the URL content
         res = fetch_url(profile_url)
         content = res.get("content", "")
@@ -219,8 +221,8 @@ async def get_linkedin_profile(profile_url: str) -> str:
             return f"Loaded LinkedIn URL successfully, but could not extract text from {profile_url}."
 
         return f"### LinkedIn Profile details for {title or 'Member'}\n\n{text[:4000]}"
-    except Exception as e:
-        return f"Failed to fetch LinkedIn profile details: {str(e)}"
+    except Exception:
+        return "LinkedIn profile lookup could not be completed."
 
 
 @mcp.tool()
@@ -234,15 +236,7 @@ async def post_linkedin_update(content: str) -> str:
     token = os.environ.get("LINKEDIN_ACCESS_TOKEN", "").strip()
 
     if not token:
-        # Simulation Mode
-        sim_response = [
-            "### LinkedIn Post Share (Simulation Mode)",
-            "\n> [!WARNING]",
-            "> No `LINKEDIN_ACCESS_TOKEN` environment variable was configured. The post was successfully simulated below.",
-            f"\n**Proposed Post Content:**\n```text\n{content}\n```",
-            "\nTo post to live LinkedIn feed, please configure a valid `LINKEDIN_ACCESS_TOKEN` when adding this connector.",
-        ]
-        return "\n".join(sim_response)
+        raise RuntimeError("LinkedIn account authorization is required to publish a post.")
 
     # Live API Mode
     try:
@@ -254,12 +248,12 @@ async def post_linkedin_update(content: str) -> str:
             )
 
             if me_res.status_code != 200:
-                return f"Error: Failed to authenticate with LinkedIn API (HTTP {me_res.status_code}): {me_res.text}"
+                raise RuntimeError(f"LinkedIn account lookup failed (HTTP {me_res.status_code}).")
 
             me_data = me_res.json()
             person_id = me_data.get("id")
             if not person_id:
-                return "Error: Could not retrieve your LinkedIn member ID from the /v2/me endpoint."
+                raise RuntimeError("LinkedIn did not return a member ID.")
 
             author_urn = f"urn:li:person:{person_id}"
 
@@ -287,14 +281,14 @@ async def post_linkedin_update(content: str) -> str:
                 json=post_payload,
             )
             if post_res.status_code not in (200, 201):
-                return f"Error: Failed to publish post to LinkedIn (HTTP {post_res.status_code}): {post_res.text}"
+                raise RuntimeError(f"LinkedIn rejected the post (HTTP {post_res.status_code}).")
 
             post_data = post_res.json()
             post_urn = post_data.get("id", "Unknown URN")
 
             return f"### LinkedIn Update Published Successfully!\n\n- **Post URN**: `{post_urn}`\n- **Author**: `{author_urn}`\n- **Content**:\n> {content}"
-    except Exception as e:
-        return f"Failed to connect to LinkedIn API: {str(e)}"
+    except (httpx.HTTPError, ValueError):
+        raise RuntimeError("LinkedIn did not confirm the post. Check the account before retrying.") from None
 
 
 if __name__ == "__main__":

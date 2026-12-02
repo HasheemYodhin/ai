@@ -76,26 +76,25 @@ def test_agent_overrides_reset_on_the_next_turn():
         ("ask", True, True),
     ],
 )
-def test_agent_permission_modes_gate_mock_tool(monkeypatch, mode, approved, expected):
+@pytest.mark.parametrize("connector", [False, True])
+def test_agent_permission_modes_gate_mock_tool(monkeypatch, mode, approved, expected, connector):
     calls = []
+    tool = "mcp__fixture__write_item" if connector else "file_write"
+    expected = approved if connector and mode != "deny" else expected
     registry = ToolRegistry()
     registry.register(
         ToolDefinition(
-            name="file_write",
+            name=tool,
             description="test fixture",
             handler=lambda: calls.append("called"),
         )
     )
 
     async def stream(_prompt):
-        yield {
-            "type": "tool_call",
-            "content": {"name": "file_write", "call_id": "fixture"},
-        }
-        result = await registry._execute_async(
-            ToolCall(tool_name="file_write", call_id="fixture", arguments={})
-        )
-        yield {"type": "tool_result", "content": result.to_dict()}
+        for call_id in (["fixture", "replayed"] if connector and approved else ["fixture"]):
+            yield {"type": "tool_call", "content": {"name": tool, "call_id": call_id, "arguments": {}}}
+            result = await registry._execute_async(ToolCall(tool_name=tool, call_id=call_id, arguments={}))
+            yield {"type": "tool_result", "content": result.to_dict()}
 
     loop = SimpleNamespace(
         config=AgentConfig(), context_manager=SimpleNamespace(), stream_chat=stream
@@ -103,6 +102,7 @@ def test_agent_permission_modes_gate_mock_tool(monkeypatch, mode, approved, expe
     proxy = SimpleNamespace(
         agent_config=loop.config,
         cli_config=SimpleNamespace(api_keys={}),
+        _get_registry=lambda: None,
         _ensure_agent_loop=lambda *_a, **_kw: loop,
     )
     monkeypatch.setattr(agent_endpoints, "_get_agent_proxy", lambda *_: proxy)
@@ -136,13 +136,13 @@ def test_agent_permission_modes_gate_mock_tool(monkeypatch, mode, approved, expe
             if event["type"] == "approval_required":
                 await approve(
                     agent_endpoints.ApprovalRequest(
-                        call_id="fixture", approved=approved
+                        call_id=event["content"]["call_id"], approved=approved
                     ),
                     request,
                 )
 
     asyncio.run(check())
-    assert bool(calls) is expected
+    assert len(calls) == int(expected)
 
 
 def test_mcp_status_keeps_discovery_separate_from_account_authentication(monkeypatch):
@@ -170,3 +170,27 @@ def test_mcp_status_keeps_discovery_separate_from_account_authentication(monkeyp
     assert server["tools"] == ["list_items"]
     assert not server["authenticated"]
     assert server["authenticationStatus"] == "unverified"
+    assert server["state"] == "ready"
+    assert "args" not in server
+    assert "env" not in server
+
+
+@pytest.mark.parametrize(
+    "command, transport, args, env",
+    [
+        ("https://fixture.invalid/mcp", "stdio", [], {}),
+        ("node", "http", [], {}),
+        ("", "stdio", [], {}),
+        ("npx", "stdio", ["-y", "@modelcontextprotocol/server-github"], {}),
+        ("npx", "stdio", ["-y", "@modelcontextprotocol/server-slack"], {}),
+        ("npx", "stdio", ["-y", "@modelcontextprotocol/server-gdrive"], {}),
+        ("npx", "stdio", ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/allowed/folder"], {}),
+        ("node", "stdio", [], {"invalid=value": ""}),
+    ],
+)
+def test_invalid_connector_configuration_is_rejected(command, transport, args, env):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as failure:
+        agent_endpoints._validate_mcp_config("Fixture", command, transport, args, env)
+    assert failure.value.status_code == 422

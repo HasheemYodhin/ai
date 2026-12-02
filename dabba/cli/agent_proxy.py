@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 from typing import Any, AsyncGenerator, Dict, List, Optional, TYPE_CHECKING
 
 import httpx
@@ -50,6 +51,7 @@ class AgentProxy:
         output: Optional[OutputHandler] = None,
         permissions: Optional[PermissionManager] = None,
         agent_config: Optional[AgentConfig] = None,
+        mcp_manager=None,
     ):
         self.cli_config = cli_config or CliConfig.load()
         self.output = output or OutputHandler(config=self.cli_config)
@@ -71,6 +73,7 @@ class AgentProxy:
         )
 
         self.registry = None
+        self._registry_lock = threading.RLock()
         self._agent_loop = None
         self._http_client: Optional[httpx.Client] = None
         self._discovered_tools = False
@@ -84,7 +87,8 @@ class AgentProxy:
         # is running when _get_registry() happens to be called.
         from dabba.agent.mcp_client import McpClientManager
 
-        self.mcp_manager = McpClientManager()
+        self._owns_mcp_manager = mcp_manager is None
+        self.mcp_manager = mcp_manager or McpClientManager()
         # Diffs from file edits this turn, queued here instead of printed
         # directly — the Textual TUI can't safely mix raw Rich console prints
         # with its own screen rendering, so it drains this list itself and
@@ -103,6 +107,10 @@ class AgentProxy:
 
     def _get_registry(self):
         """Get or create the ToolRegistry and register all tools."""
+        with self._registry_lock:
+            return self._build_registry()
+
+    def _build_registry(self):
         from dabba.agent import ToolRegistry
         from dabba.agent.tool_schema import ToolCall as _ToolCall
 
@@ -138,7 +146,7 @@ class AgentProxy:
             try:
                 from dabba.agent.mcp_client import register_mcp_tools
 
-                summary = self.mcp_manager.connect()
+                summary = self.mcp_manager.connect() if self._owns_mcp_manager else {"connected": [], "failed": {}}
                 added = register_mcp_tools(self.registry, self.mcp_manager)
                 if summary["connected"]:
                     _get_logger().info(
@@ -268,6 +276,10 @@ class AgentProxy:
 
             self.registry.execute = patched_execute
             self._discovered_tools = True
+        if not self._owns_mcp_manager:
+            from dabba.agent.mcp_client import register_mcp_tools
+
+            register_mcp_tools(self.registry, self.mcp_manager)
         return self.registry
 
     def _get_provider_registry(self):
@@ -313,9 +325,10 @@ class AgentProxy:
         # cached — self.agent_config is the same object AgentLoop holds a
         # reference to, so this takes effect on the very next generation call.
         self.agent_config.workspace_root = workspace or os.getcwd()
+        registry = self._get_registry()
         if self._agent_loop is None:
             self._agent_loop = AgentLoop(
-                registry=self._get_registry(),
+                registry=registry,
                 config=self.agent_config,
                 llm_generate=self._build_llm_generate(),
                 context_manager=(
@@ -720,4 +733,5 @@ class AgentProxy:
         if self._event_loop is not None and not self._event_loop.is_closed():
             self._event_loop.close()
             self._event_loop = None
-        self.mcp_manager.close()
+        if self._owns_mcp_manager:
+            self.mcp_manager.close()

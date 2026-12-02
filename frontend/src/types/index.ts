@@ -313,10 +313,16 @@ export interface McpServer {
   args: string[]
   connected: boolean
   processRunning?: boolean
+  state?: 'saved' | 'connecting' | 'ready' | 'failed'
+  transport?: 'stdio'
+  credentialFields?: string[]
+  accountCheck?: 'github' | 'linkedin'
+  toolEffects?: Record<string, 'read' | 'write' | 'unknown'>
+  toolIds?: Record<string, string>
   sessionInitialized?: boolean
-  failureStage?: 'launch' | 'initialize' | 'discovery' | 'ping' | null
+  failureStage?: 'launch' | 'initialize' | 'discovery' | 'ping' | 'authentication' | null
   authenticated?: boolean
-  authenticationStatus?: 'configured' | 'missing' | 'unverified'
+  authenticationStatus?: 'configured' | 'missing' | 'unverified' | 'verified' | 'rejected'
   checkedAt?: number
   verifiedStatus?: 'connected' | 'degraded' | 'authentication_required' | 'stopped' | 'unknown'
   message?: string | null

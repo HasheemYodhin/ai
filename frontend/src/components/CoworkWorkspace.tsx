@@ -144,6 +144,20 @@ export function CoworkWorkspace() {
     finally { setBusy(false) }
   }
 
+  const pendingConnectorApproval = liveTask?.status === 'waiting_for_approval'
+    ? [...liveEvents].reverse().find(event => event.type === 'cowork.connector.approval') : undefined
+  const decideConnectorApproval = async (allow: boolean) => {
+    const id = pendingConnectorApproval?.payload.approvalId
+    if (typeof id !== 'string' || busy) return
+    setBusy(true); setError('')
+    try {
+      await apiClient.decidePlatformApproval(id, allow)
+      if (liveTask) setLiveTask(await apiClient.getPlatformTask(liveTask.id))
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy(false) }
+  }
+
+  const displayTool = (tool: unknown) => String(tool || 'tool').replace(/^mcp__([^_].*?)__(.+)$/, '$1 · $2')
   const activityEvents = liveEvents.filter(event => event.type.startsWith('cowork.')).slice(-20)
 
   const activityText = (event: PlatformTaskEvent) => {
@@ -151,10 +165,10 @@ export function CoworkWorkspace() {
     if (event.type === 'cowork.note') return String(payload.content || '')
     if (event.type === 'cowork.tool.started') {
       const details = Object.values((payload.arguments as Record<string, unknown>) || {}).filter(Boolean).join(' · ')
-      return `Using ${String(payload.tool || 'tool')}${details ? ` — ${details}` : ''}`
+      return `Using ${displayTool(payload.tool)}${details ? ` — ${details}` : ''}`
     }
     if (event.type === 'cowork.tool.finished') {
-      return `${payload.success ? 'Finished' : 'Failed'} ${String(payload.tool || 'tool')}${payload.error ? ` — ${String(payload.error)}` : ''}`
+      return `${payload.success ? 'Finished' : 'Failed'} ${displayTool(payload.tool)}${payload.result ? ` · ${String(payload.result)}` : ''}${payload.error ? ` — ${String(payload.error)}` : ''}`
     }
     if (event.type === 'cowork.provider.fallback') {
       return `Model ${String(payload.model || '')} failed — switched to ${String(payload.nextModel || 'fallback')}`
@@ -208,6 +222,15 @@ export function CoworkWorkspace() {
             {activeRun && ['queued', 'running'].includes(activeRun.status) && <div className="flex items-center gap-2"><span className="flex items-center gap-1.5 text-[10px] font-medium text-accent"><span className="h-2 w-2 animate-pulse rounded-full bg-accent" />Working</span><button disabled={busy} onClick={() => void stopActiveRun()} className="flex items-center gap-1 rounded-lg bg-red-500/10 px-2.5 py-1.5 text-[10px] font-semibold text-red-500 hover:bg-red-500/20 disabled:opacity-50">{busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Ban className="h-3 w-3" />} Stop task</button></div>}
           </div>
 
+          {pendingConnectorApproval && <section aria-label="Connector approval" className="mt-3 rounded-lg border border-accent/40 p-3 text-xs">
+            <h3 className="font-semibold">Approve connector action</h3>
+            <p className="mt-1">{String(pendingConnectorApproval.payload.connector)} · {String(pendingConnectorApproval.payload.tool)}</p>
+            <pre className="my-2 whitespace-pre-wrap break-words">{JSON.stringify(pendingConnectorApproval.payload.target, null, 2)}</pre>
+            <div className="flex gap-3">
+              <button disabled={busy} className="font-semibold text-accent" onClick={() => void decideConnectorApproval(true)}>Allow once</button>
+              <button disabled={busy} className="font-semibold text-red-500" onClick={() => void decideConnectorApproval(false)}>Deny</button>
+            </div>
+          </section>}
           {liveTask && <div className="mt-4 rounded-xl border border-border bg-surface-secondary/60 p-3 dark:border-border-dark dark:bg-surface-dark-tertiary/60">
             <div className="flex items-center justify-between gap-3 text-[10px]"><span className="font-semibold text-text-primary dark:text-text-dark-primary">Live activity</span><span className="text-text-tertiary">{Math.round(liveTask.progress * 100)}%</span></div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"><div className="h-full rounded-full bg-accent transition-all duration-500" style={{ width: `${Math.max(3, liveTask.progress * 100)}%` }} /></div>

@@ -31,6 +31,7 @@ import { ADMIN_ONLY_VIEWS, ADMIN_VIEW_LABELS } from '@/lib/adminViews'
 import type { ActiveMode } from '@/components/PlusMenu'
 import type { SendMessageOptions, Message } from '@/types'
 import { RESEARCH_MODE } from '@/lib/agentModes'
+import { requestsExclusiveMcpTool } from '@/lib/mcpScope'
 import { cn } from '@/lib/utils'
 import { apiClient } from '@/api/client'
 import { parsePath, pathFor } from '@/lib/routes'
@@ -180,8 +181,12 @@ function ChatApp() {
     const conversationId = ensureConversation()
     if (!conversationId) return
     const systemPromptOverride = opts?.systemPromptOverride ?? currentProject?.instructions
+    if (isAdmin && !images?.length && !opts?.attachments?.length && requestsExclusiveMcpTool(content)) {
+      void runAgentMode(content, { conversationId, label: 'Scoped MCP lookup', requireMcpScope: true, viaVoice: opts?.viaVoice, systemPromptOverride })
+      return
+    }
     sendMessage(content, images, { ...opts, conversationId, systemPromptOverride })
-  }, [ensureConversation, sendMessage, currentProject])
+  }, [ensureConversation, sendMessage, currentProject, isAdmin, runAgentMode])
 
   const handleRunAgentMode = useCallback((content: string, opts: { label: string; effort?: string; hint?: string; allowedTools?: string[]; viaVoice?: boolean; planMode?: boolean }) => {
     const conversationId = ensureConversation()

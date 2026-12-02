@@ -394,9 +394,9 @@ export function ChatWindow({
             <div className="flex items-start gap-3 border-b border-border px-5 py-4 dark:border-border-dark">
               <span className="mt-0.5 rounded-xl bg-amber-500/10 p-2 text-amber-500"><ShieldAlert className="h-5 w-5" /></span>
               <div>
-                <h2 id="tool-approval-title" className="text-sm font-semibold text-text-primary dark:text-text-dark-primary">Allow this action?</h2>
+                <h2 id="tool-approval-title" className="text-sm font-semibold text-text-primary dark:text-text-dark-primary">{pendingApproval.name.startsWith('mcp__') ? 'Approve one connector call?' : 'Allow this action?'}</h2>
                 <p className="mt-1 text-xs leading-relaxed text-text-secondary dark:text-text-dark-secondary">
-                  Dabba is waiting for permission to run <code className="rounded bg-surface-tertiary px-1 py-0.5 text-[11px] dark:bg-surface-dark-tertiary">{pendingApproval.name}</code>. The task remains paused until you choose.
+                  Dabba is waiting for permission to run <code className="rounded bg-surface-tertiary px-1 py-0.5 text-[11px] dark:bg-surface-dark-tertiary">{pendingApproval.name.replace(/^mcp__([^_].*?)__(.+)$/, '$1 · $2')}</code>. {pendingApproval.name.startsWith('mcp__') ? ' This decision applies only to these arguments. Your default permission mode stays in effect.' : ' The task remains paused until you choose.'}
                 </p>
               </div>
             </div>
@@ -405,7 +405,7 @@ export function ChatWindow({
             </div>
             <div className="flex justify-end gap-2 border-t border-border bg-surface-secondary px-5 py-4 dark:border-border-dark dark:bg-surface-dark-tertiary">
               <button onClick={() => onApprovalDecision(false)} className="rounded-xl border border-border px-4 py-2 text-xs font-semibold text-text-secondary transition-colors hover:bg-surface-tertiary dark:border-border-dark dark:text-text-dark-secondary dark:hover:bg-surface-dark-secondary">Deny</button>
-              <button autoFocus onClick={() => onApprovalDecision(true)} className="rounded-xl bg-accent px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover">Allow and continue</button>
+              <button autoFocus onClick={() => onApprovalDecision(true)} className="rounded-xl bg-accent px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover">{pendingApproval.name.startsWith('mcp__') ? 'Allow once' : 'Allow and continue'}</button>
             </div>
           </div>
         </div>

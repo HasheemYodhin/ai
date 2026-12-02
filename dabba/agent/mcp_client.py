@@ -17,19 +17,23 @@ mix of short-lived `asyncio.new_event_loop()` wrappers (CLI) and one
 long-lived uvicorn loop (API server), so instead of binding connections
 to whichever loop happens to be active when they're created, this runs
 its own dedicated background thread with a persistent event loop and
-exposes plain synchronous methods (`connect`, `call_tool`) that bridge
-into it via `asyncio.run_coroutine_threadsafe`. That keeps every existing
-call site (which expects `ToolRegistry.register`/tool handlers to be
-ordinary sync-callable-or-awaitable) unchanged.
+exposes synchronous methods (`connect`, `call_tool`) that submit work to
+that loop. Each connection owns its startup and teardown in one async task.
 """
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import hashlib
 import json
+import logging
 import os
 import queue
+import re
+import shutil
+import tempfile
+import sys
 import threading
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
@@ -42,14 +46,26 @@ from dabba.utils.paths import get_dabba_config_dir
 
 logger = get_logger("dabba.agent.mcp_client")
 
+
+def _strip_protocol_traceback(record: logging.LogRecord) -> bool:
+    # SDK validation tracebacks can include the raw child stdout line.
+    record.exc_info = None
+    record.exc_text = None
+    return True
+
+
+logging.getLogger("mcp.client.stdio").addFilter(_strip_protocol_traceback)
+
 # Same on-disk location convention as dabba/cli/permissions.py's PERMISSIONS_FILE.
 MCP_CONFIG_PATH = get_dabba_config_dir() / "mcp_servers.json"
 MCP_CALL_TIMEOUT_SECONDS = 60
-MCP_CONNECT_TIMEOUT_SECONDS = 30
+MCP_CONNECT_TIMEOUT_SECONDS = 32
+MCP_DISCOVERY_TIMEOUT_SECONDS = 7
 MCP_STARTUP_ERRORS = {
     "launch": "Could not launch the connector. Check that the command is installed and executable on the Dabba server.",
     "initialize": "The connector exited or did not complete MCP initialization. Check its command, arguments, and credential configuration, then retry.",
     "discovery": "MCP initialized, but tool discovery failed. Retry or check the connector configuration.",
+    "authentication": "The provider rejected the credential or its permissions. Check account access and replace the credential if needed.",
     "ping": "The MCP session did not respond. Reconnect to start a new session.",
 }
 
@@ -62,6 +78,16 @@ class McpServerConfig:
     command: str
     args: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
+
+
+def _connector_args(command: str, args: List[str]) -> List[str]:
+    if command in {"npx", "npx.cmd"} and args[:2] == ["-y", "mcp-remote"] and len(args) > 2:
+        args[2] = {
+            "https://mcp.atlassian.com/v1/sse": "https://mcp.atlassian.com/v1/mcp",
+            "https://mcp.linear.app/sse": "https://mcp.linear.app/mcp",
+            "http://127.0.0.1:3845/sse": "http://127.0.0.1:3845/mcp",
+        }.get(args[2], args[2])
+    return args
 
 
 def load_mcp_config(path: Optional[Path] = None) -> Dict[str, McpServerConfig]:
@@ -96,7 +122,7 @@ def load_mcp_config(path: Optional[Path] = None) -> Dict[str, McpServerConfig]:
         servers[name] = McpServerConfig(
             name=name,
             command=spec["command"],
-            args=list(spec.get("args", [])),
+            args=_connector_args(spec["command"], list(spec.get("args", []))),
             env=dict(spec.get("env", {})),
         )
     return servers
@@ -129,7 +155,19 @@ def save_mcp_config(
             for name, cfg in servers.items()
         }
     }
-    cfg_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # NamedTemporaryFile creates a private file on POSIX. Replace atomically.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cfg_path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(data, handle, indent=2)
+        except BaseException:
+            handle.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.replace(cfg_path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _json_schema_to_parameters(schema: Optional[Dict[str, Any]]) -> List[ToolParameter]:
@@ -179,20 +217,15 @@ class McpClientManager:
             str, McpServerConfig
         ] = {}  # server name -> McpServerConfig
         self._failures: Dict[str, str] = {}
+        self._starting: set[str] = set()
+        self._connections: Dict[str, asyncio.Task] = {}
+        self._verified: Dict[str, str] = {}
         self._lock = threading.Lock()
 
     # -- background loop + supervisor task --------------------------------
     #
-    # anyio (which the mcp SDK's stdio_client/ClientSession are built on)
-    # ties its cancel scopes to the asyncio Task that entered them. Every
-    # `asyncio.run_coroutine_threadsafe(coro, loop)` call schedules `coro`
-    # as a brand-new Task — so connecting in one call and closing in
-    # another, even on the same loop, trips anyio's "exit cancel scope in a
-    # different task than it was entered in" error and skips real cleanup.
-    # The fix is a single long-lived supervisor task that owns the
-    # AsyncExitStack for the manager's whole life; connect/call requests
-    # are relayed into it over a queue instead of being scheduled as their
-    # own tasks.
+    # anyio requires the task that opens a stdio session to close it.
+    # Keep one lifetime task per connection, so reconnect can close just that session.
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         if self._loop is not None:
@@ -226,8 +259,7 @@ class McpClientManager:
         return loop
 
     async def _supervisor_loop(self) -> None:
-        """The one task every MCP context manager is entered and exited from."""
-        exit_stack = AsyncExitStack()
+        """Process requests on the manager loop. Each connection owns its cleanup."""
         try:
             while True:
                 try:
@@ -243,40 +275,15 @@ class McpClientManager:
                 try:
                     if kind == "connect":
                         configs, reconnect = payload
-                        # Reconcile: if there is any server in self._sessions that is not in configs,
-                        # or if its config (command, args, env) changed, we reload everything.
-                        changed = reconnect in self._sessions
-                        for name in list(self._sessions.keys()):
-                            if name not in configs:
-                                changed = True
-                                break
-                            cfg = configs[name]
-                            old_cfg = self._server_configs.get(name)
-                            if (
-                                not old_cfg
-                                or old_cfg.command != cfg.command
-                                or old_cfg.args != cfg.args
-                                or old_cfg.env != cfg.env
-                            ):
-                                changed = True
-                                break
-
-                        if changed:
-                            logger.info(
-                                "MCP configuration changed. Reconnecting all servers..."
-                            )
-                            await exit_stack.aclose()
-                            exit_stack = AsyncExitStack()
-                            self._sessions.clear()
-                            self._connected_tools.clear()
-                            self._server_configs.clear()
-
-                        self._failures = {
-                            name: stage
-                            for name, stage in self._failures.items()
-                            if name in configs
+                        for name in list(self._connections):
+                            if name == reconnect or self._server_configs.get(name) != configs.get(name):
+                                await self._close_connection(name)
+                        self._failures = {name: stage for name, stage in self._failures.items() if name in configs}
+                        checks = await asyncio.gather(*(self._connect_one(cfg) for cfg in configs.values()))
+                        result = {
+                            "connected": [name for name, failure in zip(configs, checks) if failure is None],
+                            "failed": {name: failure for name, failure in zip(configs, checks) if failure is not None},
                         }
-                        result = await self._do_connect(exit_stack, configs)
                     elif kind == "call":
                         result = await self._do_call(payload)
                     elif kind == "ping":
@@ -296,7 +303,8 @@ class McpClientManager:
                 except Exception as exc:
                     result_future.set_exception(exc)
         finally:
-            await exit_stack.aclose()
+            for name in list(self._connections):
+                await self._close_connection(name)
 
     def _submit(self, kind: str, payload: Any) -> "concurrent.futures.Future[Any]":
         self._ensure_supervisor()
@@ -335,64 +343,91 @@ class McpClientManager:
                 "failed": {n: message for n in configs if n not in self._sessions},
             }
 
-    async def _do_connect(
-        self, exit_stack, configs: Dict[str, McpServerConfig]
-    ) -> Dict[str, Any]:
+    async def _close_connection(self, name: str) -> None:
+        task = self._connections.pop(name, None)
+        self._sessions.pop(name, None)
+        self._server_configs.pop(name, None)
+        self._verified.pop(name, None)
+        for key in list(self._connected_tools):
+            if self._connected_tools[key]["server"] == name:
+                del self._connected_tools[key]
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _hold_session(self, config: McpServerConfig, ready: asyncio.Future) -> None:
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
-        connected: List[str] = []
-        failed: Dict[str, str] = {}
+        stage = "launch"
+        try:
+            async with AsyncExitStack() as stack:
+                # The child can emit credentials or upstream response bodies on stderr.
+                stderr = stack.enter_context(open(os.devnull, "w"))
+                command, args = config.command, config.args
+                if command in {"uvx", "uvx.exe"} and args[:1] == ["mcp-server-sqlite"] and shutil.which("mcp-server-sqlite"):
+                    command, args = "mcp-server-sqlite", args[1:]
+                env = dict(config.env)
+                if connector_profile(config) == "linkedin":
+                    command = sys.executable
+                    for key in ("DABBA_DATA_DIR", "XDG_CONFIG_HOME"):
+                        if key in os.environ:
+                            env.setdefault(key, os.environ[key])
+                params = StdioServerParameters(command=command, args=args, env=env or None)
+                read, write = await stack.enter_async_context(stdio_client(params, errlog=stderr))
+                stage = "initialize"
+                session = await stack.enter_async_context(ClientSession(read, write))
+                await asyncio.wait_for(session.initialize(), timeout=10)
+                ready.set_result((session, None))
+                await asyncio.Future()
+        except Exception:
+            pass  # Only the stage is safe to report.
+        finally:
+            if not ready.done():
+                ready.set_result((None, stage))
+            if self._connections.get(config.name) is asyncio.current_task() and config.name in self._sessions:
+                self._sessions.pop(config.name, None)
+                self._failures[config.name] = "ping"
 
-        for name, cfg in configs.items():
-            if name in self._sessions and name not in self._failures:
-                connected.append(name)
-                continue
-            stage = "launch"
-            try:
-                session = self._sessions.get(name)
-                if session is None:
-                    async with AsyncExitStack() as attempt:
-                        # The child can emit credentials or upstream response bodies on stderr.
-                        # Keep diagnostics limited to the stage recorded below.
-                        stderr = attempt.enter_context(open(os.devnull, "w"))
-                        params = StdioServerParameters(
-                            command=cfg.command, args=cfg.args, env=cfg.env or None
-                        )
-                        read, write = await attempt.enter_async_context(
-                            stdio_client(params, errlog=stderr)
-                        )
-                        stage = "initialize"
-                        session = await attempt.enter_async_context(
-                            ClientSession(read, write)
-                        )
-                        await asyncio.wait_for(session.initialize(), timeout=10)
-                        exit_stack.push_async_callback(attempt.pop_all().aclose)
-                    self._sessions[name] = session
-                    self._server_configs[name] = cfg
-                stage = "discovery"
-                tools_result = await asyncio.wait_for(session.list_tools(), timeout=10)
-                for tool in tools_result.tools:
-                    namespaced = f"mcp__{name}__{tool.name}"
-                    self._connected_tools[namespaced] = {
-                        "server": name,
-                        "tool": tool.name,
-                        "description": tool.description or "",
-                        "input_schema": tool.inputSchema or {},
-                    }
-                self._failures.pop(name, None)
-                connected.append(name)
-                logger.info(
-                    "Connected MCP server '%s' (%d tools)",
-                    name,
-                    len(tools_result.tools),
-                )
-            except Exception:
-                self._failures[name] = stage
-                failed[name] = MCP_STARTUP_ERRORS[stage]
-                logger.warning("MCP startup failed for %r during %s", name, stage)
-
-        return {"connected": connected, "failed": failed}
+    async def _connect_one(self, cfg: McpServerConfig) -> Optional[str]:
+        name = cfg.name
+        if name in self._sessions and name not in self._failures:
+            return None
+        stage = "launch"
+        self._starting.add(name)
+        try:
+            session = self._sessions.get(name)
+            if session is None:
+                await self._close_connection(name)
+                ready = asyncio.get_running_loop().create_future()
+                self._connections[name] = asyncio.create_task(self._hold_session(cfg, ready))
+                self._server_configs[name] = cfg
+                session, failed_stage = await asyncio.wait_for(asyncio.shield(ready), timeout=22)
+                if failed_stage:
+                    stage = failed_stage
+                    raise RuntimeError("MCP startup failed")
+                self._sessions[name] = session
+            stage = "discovery"
+            tools_result = await asyncio.wait_for(session.list_tools(), timeout=MCP_DISCOVERY_TIMEOUT_SECONDS)
+            for tool in tools_result.tools:
+                self._connected_tools[mcp_tool_id(name, tool.name)] = {
+                    "server": name,
+                    "tool": tool.name,
+                    "effect": tool_effect(cfg, tool.name, getattr(tool, "annotations", None)),
+                    "description": tool.description or "",
+                    "input_schema": tool.inputSchema or {},
+                }
+            self._failures.pop(name, None)
+            logger.info("MCP initialization and discovery completed with %d tools", len(tools_result.tools))
+            return None
+        except Exception:
+            if name not in self._sessions:
+                await self._close_connection(name)
+            self._failures[name] = stage
+            logger.warning("MCP startup failed during %s", stage)
+            return MCP_STARTUP_ERRORS[stage]
+        finally:
+            self._starting.discard(name)
 
     # -- calling tools -----------------------------------------------------
 
@@ -427,8 +462,16 @@ class McpClientManager:
         session = self._sessions.get(info["server"])
         if session is None:
             raise RuntimeError(f"MCP server '{info['server']}' is not connected")
-        result = await session.call_tool(info["tool"], arguments)
-        return self._format_call_result(result)
+        try:
+            result = await asyncio.wait_for(session.call_tool(info["tool"], arguments), timeout=MCP_CALL_TIMEOUT_SECONDS - 2)
+            output = self._format_call_result(result)
+        except Exception as exc:
+            if re.search(r'(?i)\b(401|403|unauthorized|forbidden|authentication_required|bad credentials)\b', str(exc)):
+                self._verified[info["server"]] = "rejected"
+                raise RuntimeError(MCP_STARTUP_ERRORS["authentication"]) from None
+            raise RuntimeError("The connector tool did not complete successfully. Check the target and access before trying again.") from None
+        cfg = self._server_configs[info["server"]]
+        return redact_connector_text(output, cfg.env.values()) if isinstance(output, str) else output
 
     @staticmethod
     def _format_call_result(result: Any) -> Any:
@@ -454,15 +497,20 @@ class McpClientManager:
         """Check an existing session without invoking a connector tool."""
         self._submit("ping", name).result(timeout=6)
 
+    def record_verification(self, name: str, state: str) -> None:
+        self._verified[name] = state
+
     def status(self) -> Dict[str, Any]:
         """Summary for display in /mcp — connected servers and their tool counts."""
         by_server: Dict[str, List[str]] = {}
-        for info in self._connected_tools.values():
+        for info in self.list_tools().values():
             by_server.setdefault(info["server"], []).append(info["tool"])
         return {
             "servers": list(self._sessions.keys()),
             "tools_by_server": by_server,
             "failures": dict(self._failures),
+            "starting": list(self._starting),
+            "verification": dict(self._verified),
         }
 
     def close(self) -> None:
@@ -480,6 +528,162 @@ class McpClientManager:
         self._loop = None
         self._thread = None
         self._supervisor_started = False
+
+
+def mcp_tool_id(connector: str, tool: str) -> str:
+    def segment(value: str, limit: int) -> str:
+        cleaned = re.sub(r"[^a-zA-Z0-9_-]", "-", value)
+        if cleaned == value and len(value) <= limit:
+            return value
+        digest = hashlib.sha256(value.encode()).hexdigest()[:8]
+        return f"{cleaned[:limit - 9]}-{digest}"
+
+    return f"mcp__{segment(connector, 23)}__{segment(tool, 33)}"
+
+
+def redact_connector_text(value: str, configured_values=()) -> str:
+    for configured in configured_values:
+        if configured and len(configured) >= 4:
+            value = value.replace(configured, "[redacted]")
+    return re.sub(r"(?i)\b(?:bearer\s+|github_pat_|gh[pousr]_|xox[baprs]-|secret_|ntn_)[\w.-]{5,}", "[redacted]", value)
+
+
+_MCP_EXCLUSION = re.compile(
+    r"\bonly\b|\bexclusively\b|\b(?:do not|don['’]t|never)\s+(?:use|call|run|invoke|fall back)\b|\b(?:no|without)\s+(?:other tools|alternatives|fallbacks|web_search|rag_query)\b",
+    re.IGNORECASE,
+)
+_MCP_REFERENCE = re.compile(r"\bmcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+\b", re.IGNORECASE)
+_MCP_POSITIVE = re.compile(r"\b(?:use|using|call|run|invoke|execute|with|only|exclusively)\b", re.IGNORECASE)
+_MCP_NEGATIVE = re.compile(r"\b(?:do not|don['’]t|never|not|without|avoid|exclude|no)\b", re.IGNORECASE)
+
+
+def exclusive_mcp_tool(prompt: str, tools: Dict[str, Dict[str, Any]]) -> Optional[str]:
+    """Resolve an exclusive request. Empty string means it cannot be narrowed safely."""
+    if not _MCP_EXCLUSION.search(prompt):
+        return None
+    refs = list(_MCP_REFERENCE.finditer(prompt))
+    candidates: set[str] = set()
+    known = {name.casefold(): name for name in tools}
+    for match in refs:
+        clause = re.split(r"[,.;!?\n]", prompt[:match.start()])[-1]
+        if _MCP_POSITIVE.search(clause) and not _MCP_NEGATIVE.search(clause):
+            value = match.group()
+            candidates.add(known.get(value.casefold(), value))
+    if refs:
+        return next(iter(candidates)) if len(candidates) == 1 else ""
+
+    alias_referenced = False
+    for clause in re.split(r"[,.;!?\n]", prompt):
+        for name, info in tools.items():
+            if not re.search(rf"(?<!\w){re.escape(info['server'])}(?!\w)", clause, re.IGNORECASE):
+                continue
+            for match in re.finditer(rf"(?<!\w){re.escape(info['tool'])}(?!\w)", clause, re.IGNORECASE):
+                alias_referenced = True
+                before = clause[:match.start()]
+                if _MCP_POSITIVE.search(before) and not _MCP_NEGATIVE.search(before):
+                    candidates.add(name)
+    if alias_referenced:
+        return next(iter(candidates)) if len(candidates) == 1 else ""
+    return None
+
+
+def _invocation_fingerprint(name: str, arguments: Dict[str, Any]) -> str:
+    encoded = json.dumps([name, arguments], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+class McpInvocationApprovals:
+    """Turn-local grants for exact invocations, consumed at dispatch."""
+
+    def __init__(self) -> None:
+        self._grants: Dict[tuple[str, str], str] = {}
+        self._used: set[tuple[str, str]] = set()
+
+    def grant(self, name: str, call_id: str, fingerprint: str) -> None:
+        key = (name, call_id)
+        if call_id and key not in self._used:
+            self._grants.setdefault(key, fingerprint)
+
+    def consume(self, name: str, call_id: str, arguments: Dict[str, Any]) -> bool:
+        key = (name, call_id)
+        approved = self._grants.pop(key, None)
+        if approved is None:
+            return False
+        self._used.add(key)
+        try:
+            return approved == _invocation_fingerprint(name, arguments)
+        except (TypeError, ValueError):
+            return False
+
+    def revoke_pending(self) -> None:
+        self._grants.clear()
+
+
+def connector_action(name: str, arguments: Any, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Produce a safe approval target and a stable fingerprint for retries."""
+    _, connector, tool = name.split("__", 2)
+    if metadata:
+        connector, tool = metadata["server"], metadata["tool"]
+    args = arguments if isinstance(arguments, dict) else {}
+    target = {}
+    for key in ("owner", "repo", "repository", "branch", "path", "channel", "channel_id", "project", "project_id", "issue_number", "pull_number", "database", "table", "destination", "page_id", "record_id", "recipient", "bucket"):
+        value = args.get(key)
+        if isinstance(value, (str, int)) and re.fullmatch(r"[\w./:@-]{1,160}", str(value)) and "://" not in str(value):
+            target[key] = redact_connector_text(value) if isinstance(value, str) else value
+    fingerprint = _invocation_fingerprint(name, args)
+    # Show every argument name, but only expose recognized, bounded target values.
+    # In particular, repository search needs its query visible to the approver.
+    preview: Dict[str, Any] = {}
+    for key in args:
+        safe_key = redact_connector_text(key)[:80]
+        if key in target:
+            preview[safe_key] = target[key]
+        elif key == "query" and tool == "search_repositories" and isinstance(args[key], str):
+            query = redact_connector_text(args[key])
+            query = re.sub(r"(?i)\b(?:authorization|token|password|secret|api[_-]?key)\s*[:=]\s*\S+", "[redacted]", query)
+            preview[safe_key] = " ".join(query.split())[:240]
+        elif key in {"page", "perPage"} and type(args[key]) is int:
+            preview[safe_key] = args[key]
+        else:
+            preview[safe_key] = "[hidden]"
+    return {"connector": connector, "tool": tool, "effect": (metadata or {}).get("effect", "unknown"), "target": target, "arguments": preview, "fingerprint": fingerprint}
+
+
+def connector_profile(config: McpServerConfig) -> Optional[str]:
+    if config.command in {"npx", "npx.cmd"} and config.args == ["-y", "@modelcontextprotocol/server-github"]:
+        return "github"
+    if config.command in {"python", "python3"} and config.args == ["-m", "dabba.scripts.linkedin_mcp"]:
+        return "linkedin"
+    if config.command in {"npx", "npx.cmd"} and config.args[:2] == ["-y", "@modelcontextprotocol/server-filesystem"]:
+        return "filesystem"
+    return None
+
+
+def tool_effect(config: McpServerConfig, tool: str, annotations=None) -> str:
+    profile = connector_profile(config)
+    if config.command == "mcp-server-sqlite" or (
+        config.command in {"uvx", "uvx.exe"} and config.args[:1] == ["mcp-server-sqlite"]
+    ):
+        profile = "sqlite"
+    if config.command in {"npx", "npx.cmd"} and config.args[:2] == ["-y", "@modelcontextprotocol/server-slack"]:
+        profile = "slack"
+    if config.command in {"npx", "npx.cmd"} and config.args[:2] == ["-y", "@notionhq/notion-mcp-server"]:
+        profile = "notion"
+    if tool in {
+        "github": {"get_file_contents", "list_issues", "list_commits", "get_issue", "search_repositories"},
+        "linkedin": {"check_linkedin_connection", "get_linkedin_profile", "search_linkedin"},
+        "filesystem": {"list_allowed_directories", "list_directory", "read_file", "read_text_file", "get_file_info"},
+        "sqlite": {"read_query", "list_tables", "describe_table"},
+        "slack": {"slack_list_channels", "slack_get_channel_history", "slack_get_thread_replies"},
+        "notion": {"API-post-search", "API-retrieve-a-page"},
+    }.get(profile, set()):
+        return "read"
+    if getattr(annotations, "destructiveHint", None) is True or re.match(
+        r"^(?:(?:slack|API)[_-])?(add|apply|archive|close|create|delete|edit|execute|merge|move|patch|post|publish|push|put|remove|send|update|write)([_-]|$)",
+        tool,
+    ):
+        return "write"
+    return "unknown"
 
 
 def register_mcp_tools(registry, manager: McpClientManager) -> int:
@@ -512,8 +716,8 @@ def register_mcp_tools(registry, manager: McpClientManager) -> int:
             continue
 
         def _make_handler(bound_name: str):
-            def _handler(**kwargs: Any) -> Any:
-                return manager.call_tool(bound_name, kwargs)
+            async def _handler(**kwargs: Any) -> Any:
+                return await asyncio.to_thread(manager.call_tool, bound_name, kwargs)
 
             return _handler
 
@@ -523,7 +727,7 @@ def register_mcp_tools(registry, manager: McpClientManager) -> int:
                 description=f"[MCP:{info['server']}] {info['description']}",
                 parameters=_json_schema_to_parameters(info.get("input_schema")),
                 handler=_make_handler(namespaced_name),
-                handler_sync=True,
+                handler_sync=False,
                 category="mcp",
             )
         )

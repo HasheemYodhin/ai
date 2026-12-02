@@ -424,7 +424,7 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                                     step.success === false ? 'bg-red-500' : running ? 'bg-accent animate-pulse' : 'bg-text-tertiary/60 dark:bg-text-dark-tertiary/60'
                                   )} />
                                 </span>
-                                <span className="font-mono text-xs text-text-primary dark:text-text-dark-primary flex-shrink-0">{step.tool}</span>
+                                <span className="font-mono text-xs text-text-primary dark:text-text-dark-primary flex-shrink-0">{step.tool.replace(/^mcp__([^_].*?)__(.+)$/, '$1 · $2')}</span>
                                 {step.detail && (
                                   <span className="truncate text-text-tertiary dark:text-text-dark-tertiary">{step.detail}</span>
                                 )}

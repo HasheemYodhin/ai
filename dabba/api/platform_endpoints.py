@@ -471,8 +471,11 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             return response
 
         from dabba.cli.agent_proxy import AgentProxy
+        from dabba.api.agent_endpoints import _get_agent_proxy
 
-        proxy = AgentProxy()
+        shared_proxy = _get_agent_proxy()
+        shared_proxy._get_registry()
+        proxy = AgentProxy(mcp_manager=shared_proxy.mcp_manager)
         proxy.permissions.set_mode("allow")
         proxy.agent_config.require_tool_approval = False
         proxy.agent_config.max_steps = max(proxy.agent_config.max_steps, 60)
@@ -551,6 +554,26 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
 
             loop.llm_generate = generate_with_retry
 
+            from dabba.agent.mcp_client import McpInvocationApprovals, connector_action
+            from dabba.agent.tool_registry import tool_execution_policy
+
+            connector_grants = McpInvocationApprovals()
+
+            def can_dispatch(name: str, call_id: str, arguments: Dict[str, Any]) -> bool:
+                return not name.startswith("mcp__") or connector_grants.consume(name, call_id, arguments)
+
+            async def gated_events(prompt_text):
+                async with contextlib.aclosing(loop.stream_chat(prompt_text)) as events:
+                    while True:
+                        token = tool_execution_policy.set(can_dispatch)
+                        try:
+                            event = await anext(events)
+                        except StopAsyncIteration:
+                            return
+                        finally:
+                            tool_execution_policy.reset(token)
+                        yield event
+
             async def execute_with_activity(turn_prompt: str) -> str:
                 responses: list[str] = []
                 last_work_event = ""
@@ -585,7 +608,8 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                 last_mutation_index = -1
                 last_verification_index = -1
                 event_index = 0
-                async for chunk in loop.stream_chat(turn_prompt):
+                connector_grants.revoke_pending()
+                async for chunk in gated_events(turn_prompt):
                     current = tasks.get(run["taskId"])
                     if current["status"] == "cancelled":
                         raise RuntimeError("Task was cancelled")
@@ -611,6 +635,30 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                     elif kind == "tool_call" and isinstance(data, dict):
                         last_work_event = "tool_call"
                         tool_name = str(data.get("name") or "tool")
+                        arguments = _cowork_tool_summary(data.get("arguments"))
+                        if tool_name.startswith("mcp__") and tool_name.count("__") >= 2:
+                            metadata = shared_proxy.mcp_manager.list_tools().get(tool_name)
+                            action = connector_action(tool_name, data.get("arguments"), metadata)
+                            fingerprint = action.pop("fingerprint")
+                            effect = (metadata or {}).get("effect", "unknown")
+                            if effect != "read" and cowork.connector_action_authorized(item["id"], run["userId"], fingerprint):
+                                raise RuntimeError("This connector action was already authorized for this assignment. Check the provider before attempting it again.")
+                            approval = approvals.request(tool_name, action, task_id=run["taskId"], user_id=run["userId"], resource=fingerprint if effect != "read" else None, ttl_seconds=180)
+                            tasks.transition(run["taskId"], "waiting_for_approval", current_step="Waiting for connector approval")
+                            tasks.append_event(run["taskId"], "cowork.connector.approval", {**action, "approvalId": approval["id"]})
+                            while approval["status"] == "pending":
+                                if tasks.get(run["taskId"])["status"] == "cancelled":
+                                    raise RuntimeError("Task was cancelled")
+                                await asyncio.sleep(0.5)
+                                approval = approvals.get(approval["id"])
+                            if approval["status"] != "approved":
+                                message = "Connector approval was denied or expired. No request reached the provider."
+                                tasks.append_event(run["taskId"], "cowork.tool.finished", {"tool": tool_name, "success": False, "error": message})
+                                raise RuntimeError(message)
+                            if tasks.get(run["taskId"])["status"] == "cancelled":
+                                raise RuntimeError("Task was cancelled")
+                            connector_grants.grant(tool_name, str(data.get("call_id") or ""), fingerprint)
+                            arguments = action
                         tasks.transition(
                             run["taskId"],
                             "running",
@@ -621,9 +669,7 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                             "cowork.tool.started",
                             {
                                 "tool": tool_name,
-                                "arguments": _cowork_tool_summary(
-                                    data.get("arguments")
-                                ),
+                                "arguments": arguments,
                             },
                         )
                     elif kind == "tool_result" and isinstance(data, dict):
@@ -650,6 +696,7 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                             {
                                 "tool": tool_name,
                                 "success": success,
+                                "result": str(data.get("output") or "")[:220] if success and tool_name.startswith("mcp__") else None,
                                 "error": str(data.get("error") or "")[:500] or None,
                             },
                         )
@@ -1714,6 +1761,8 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             if approval["userId"] != user["id"]:
                 raise KeyError(approval_id)
             return approvals.decide(approval_id, body.allow, user["id"])
+        except ValueError as exc:
+            raise HTTPException(409, "This approval has already been resolved or expired.") from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Approval not found") from exc
         except ValueError as exc:

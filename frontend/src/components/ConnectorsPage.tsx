@@ -1,3 +1,4 @@
+import { McpConnectorDetails } from './McpConnectorDetails'
 import { useMemo, useState, type ComponentType } from 'react'
 import {
   Boxes, Bug, ChevronRight, Cloud, Database, FileText, Github, HardDrive, Loader2,
@@ -64,7 +65,7 @@ function ConnectorIcon({ connector }: { connector: SuggestedConnector }) {
   return <Icon className={cn('h-5 w-5', connector.iconClass)} />
 }
 
-const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
+export const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
   {
     id: 'github', name: 'GitHub', category: 'Developer', icon: Github, brand: siGithub, brandColor: '#ffffff',
     description: 'Work with repositories, issues, pull requests, and code.',
@@ -77,37 +78,38 @@ const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
     id: 'notion', name: 'Notion', category: 'Productivity', icon: FileText, brand: siNotion, brandColor: '#ffffff',
     description: 'Search pages, read knowledge bases, and update documents.',
     command: 'npx', args: '-y @notionhq/notion-mcp-server',
-    env: 'OPENAPI_MCP_HEADERS={"Authorization":"Bearer YOUR_NOTION_TOKEN","Notion-Version":"2022-06-28"}',
-    note: 'Replace YOUR_NOTION_TOKEN and share the required pages with your Notion integration.',
+    env: 'OPENAPI_MCP_HEADERS=',
+    note: 'Use an integration with Read content capability and share only the test pages with it.',
     iconClass: 'text-white', tileClass: 'bg-black',
   },
   {
     id: 'drive', name: 'Google Drive', category: 'Google', icon: Triangle, brand: siGoogledrive,
     description: 'Find and read files stored across Google Drive.',
     command: 'npx', args: '-y @modelcontextprotocol/server-gdrive',
-    note: 'Google OAuth credentials are required by the Drive MCP server.',
+    env: 'GDRIVE_CREDENTIALS_PATH=',
+    note: 'Provide the server-side path to an authorized Drive credentials file. Request the drive.readonly OAuth scope.',
     iconClass: 'text-[#0F9D58]', tileClass: 'bg-[#eaf7ef] dark:bg-[#173c29]',
   },
   {
     id: 'slack', name: 'Slack', category: 'Productivity', icon: Slack,
     description: 'Search channels, read threads, and draft team updates.',
     command: 'npx', args: '-y @modelcontextprotocol/server-slack',
-    env: 'SLACK_BOT_TOKEN=\nSLACK_TEAM_ID=',
-    note: 'Add a Slack bot token and your workspace team ID.',
+    env: 'SLACK_BOT_TOKEN=\nSLACK_TEAM_ID=\nSLACK_CHANNEL_IDS=',
+    note: 'Use a workspace bot with channels:read for listing and channels:history only if needed. Limit the connector to test channel IDs.',
     iconClass: 'text-[#36C5F0]', tileClass: 'bg-[#f5eef6] dark:bg-[#37213b]',
   },
   {
     id: 'linear', name: 'Linear', category: 'Productivity', icon: Workflow, brand: siLinear,
     description: 'Manage product issues, cycles, projects, and roadmaps.',
-    command: 'npx', args: '-y mcp-remote https://mcp.linear.app/sse',
-    note: 'A browser authorization window may open the first time this connector starts.',
+    command: 'npx', args: '-y mcp-remote https://mcp.linear.app/mcp',
+    note: 'Authorize the bridge on its host. For a read-only test, use a Linear key with only Read permission.',
     iconClass: 'text-[#5E6AD2]', tileClass: 'bg-[#eeefff] dark:bg-[#25294b]',
   },
   {
     id: 'figma', name: 'Figma', category: 'Productivity', icon: PenTool, brand: siFigma,
     description: 'Bring design context and component details into your chats.',
-    command: 'npx', args: '-y mcp-remote http://127.0.0.1:3845/sse',
-    note: 'Start Figma desktop and enable its local MCP server before connecting.',
+    command: 'npx', args: '-y mcp-remote http://127.0.0.1:3845/mcp',
+    note: 'Enable desktop MCP on the same host as Dabba. A hosted Dabba instance cannot reach your desktop loopback address.',
     iconClass: 'text-[#F24E1E]', tileClass: 'bg-[#fff0eb] dark:bg-[#45271f]',
   },
   {
@@ -127,6 +129,7 @@ const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
   {
     id: 'cloudflare', name: 'Cloudflare', category: 'Cloud', icon: Cloud, brand: siCloudflare,
     description: 'Inspect and manage Workers, logs, and Cloudflare resources.',
+    note: 'Provide your Cloudflare adapter command and limit authorization to the required test resources.',
     iconClass: 'text-[#F48120]', tileClass: 'bg-[#fff2e6] dark:bg-[#452c19]',
   },
   {
@@ -139,28 +142,28 @@ const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
   {
     id: 'sqlite', name: 'SQLite', category: 'Data', icon: Database, brand: siSqlite,
     description: 'Ask questions about a local SQLite database file.',
-    command: 'uvx', args: 'mcp-server-sqlite --db-path /path/to/database.db',
+    command: 'mcp-server-sqlite', args: '--db-path /path/to/database.db',
     note: 'Replace the example path with your SQLite database file.',
     iconClass: 'text-[#0F80CC]', tileClass: 'bg-sky-50 dark:bg-sky-950/50',
   },
   {
     id: 'jira', name: 'Jira', category: 'Productivity', icon: Workflow, brand: siJira,
     description: 'Search issues, update tickets, and plan engineering work.',
-    command: 'npx', args: '-y mcp-remote https://mcp.atlassian.com/v1/sse',
+    command: 'npx', args: '-y mcp-remote https://mcp.atlassian.com/v1/mcp',
     note: 'A browser window will ask you to authorize your Atlassian workspace.',
     iconClass: 'text-[#0052CC]', tileClass: 'bg-blue-50 dark:bg-blue-950/50',
   },
   {
     id: 'confluence', name: 'Confluence', category: 'Productivity', icon: FileText, brand: siConfluence,
     description: 'Search team documentation, spaces, and internal knowledge.',
-    command: 'npx', args: '-y mcp-remote https://mcp.atlassian.com/v1/sse',
+    command: 'npx', args: '-y mcp-remote https://mcp.atlassian.com/v1/mcp',
     note: 'A browser window will ask you to authorize your Atlassian workspace.',
     iconClass: 'text-[#172B4D]', tileClass: 'bg-blue-50 dark:bg-blue-950/50',
   },
   {
     id: 'atlassian', name: 'Atlassian', category: 'Productivity', icon: Boxes, brand: siAtlassian,
     description: 'Connect Jira and Confluence through one workspace account.',
-    command: 'npx', args: '-y mcp-remote https://mcp.atlassian.com/v1/sse',
+    command: 'npx', args: '-y mcp-remote https://mcp.atlassian.com/v1/mcp',
     note: 'A browser window will ask you to authorize your Atlassian workspace.',
     iconClass: 'text-[#0052CC]', tileClass: 'bg-blue-50 dark:bg-blue-950/50',
   },
@@ -239,8 +242,8 @@ const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
   {
     id: 'supabase', name: 'Supabase', category: 'Data', icon: Database, brand: siSupabase,
     description: 'Explore projects, schemas, tables, edge functions, and logs.',
-    command: 'npx', args: '-y mcp-remote https://mcp.supabase.com/mcp',
-    note: 'A browser window may ask you to authorize your Supabase organization.',
+    command: 'npx', args: '-y mcp-remote "https://mcp.supabase.com/mcp?project_ref=YOUR_PROJECT_REF&read_only=true"',
+    note: 'Replace YOUR_PROJECT_REF with a test project reference. Keep read_only=true and authorize the bridge on its host.',
     iconClass: 'text-[#3FCF8E]', tileClass: 'bg-emerald-50 dark:bg-emerald-950/50',
   },
   {
@@ -272,7 +275,7 @@ const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
     description: 'Research professional profiles, companies, and industry context.',
     command: 'python3', args: '-m dabba.scripts.linkedin_mcp',
     env: 'LINKEDIN_ACCESS_TOKEN=',
-    note: 'Runs the built-in LinkedIn MCP server. Leave LINKEDIN_ACCESS_TOKEN blank to run in simulation mode, or provide a real LinkedIn OAuth token to publish posts.',
+    note: 'Public search works without an account token. Use OpenID profile access for the read-only account check and grant posting permission only if needed.',
     iconClass: 'text-[#0A66C2]', tileClass: 'bg-blue-50 dark:bg-blue-950/50',
   },
   {
@@ -475,6 +478,7 @@ function ConnectorSection({ title, connectors, installed, onConnect }: Connector
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-semibold text-text-primary dark:text-text-dark-primary">{connector.name}</span>
                 <span className="block truncate text-[11px] text-text-secondary dark:text-text-dark-secondary">{connector.description}</span>
+                <span className="text-[10px] text-text-tertiary">{!connector.command ? 'Requires a custom server' : ['github', 'linkedin', 'sqlite'].includes(connector.id) ? 'Packaged · Setup required' : 'External setup required'}</span>
               </span>
               <span className={cn('flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors', !isInstalled && 'group-hover:bg-surface-tertiary group-hover:text-accent dark:group-hover:bg-surface-dark-secondary')} title={isInstalled ? 'Configuration saved' : `Connect ${connector.name}`}>
                 {isInstalled ? <span className="h-1.5 w-1.5 rounded-full bg-current" /> : <Plus className="h-4 w-4" />}
@@ -494,8 +498,6 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
   const [preset, setPreset] = useState<ConnectorPreset | null>(null)
   const [deletingName, setDeletingName] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [retryingName, setRetryingName] = useState<string | null>(null)
-  const [retryError, setRetryError] = useState('')
 
   const installed = useMemo(() => new Set(servers.map(server => server.name.toLowerCase())), [servers])
   const suggestions = useMemo(() => {
@@ -526,14 +528,6 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
     } finally {
       setDeletingName(null)
     }
-  }
-
-  const handleRetry = async (name: string) => {
-    setRetryingName(name)
-    setRetryError('')
-    try { await apiClient.reconnectMcpServer(name) }
-    catch (err) { setRetryError((err as Error).message) }
-    finally { setRetryingName(null); reload() }
   }
 
   return (
@@ -587,9 +581,7 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
                     </span>
                     <div className="min-w-0 flex-1 text-xs">
                       <p className="font-semibold text-text-primary dark:text-text-dark-primary">{server.name}</p>
-                      <p className="mt-1 text-text-tertiary">{server.connected ? `Running · ${server.tools.length} tools` : server.processRunning ? 'MCP initialized' : 'Saved · Stopped'}</p>
-                      {server.message && <p className="mt-1 text-text-secondary dark:text-text-dark-secondary">{server.message}</p>}
-                      {!server.connected && <button type="button" disabled={retryingName !== null} onClick={() => void handleRetry(server.name)} className="mt-2 font-semibold text-accent disabled:opacity-50">{retryingName === server.name ? 'Connecting…' : server.sessionInitialized ? 'Reconnect' : 'Retry'}</button>}
+                      <McpConnectorDetails server={server} reload={reload} compact />
                     </div>
                     <button onClick={() => handleDelete(server.name)} disabled={deletingName === server.name} className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 items-center justify-center rounded-full bg-surface text-red-500 shadow ring-1 ring-border group-hover:flex dark:bg-surface-dark-secondary dark:ring-border-dark" title={`Remove ${server.name}`}>
                       {deletingName === server.name ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Trash2 className="h-2.5 w-2.5" />}
@@ -599,7 +591,6 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
               })}
             </div>
           )}
-          {retryError && <p role="alert" className="mt-2 text-xs text-red-500">{retryError}</p>}
         </section>
 
         {query.trim() ? (

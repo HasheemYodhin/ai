@@ -2387,6 +2387,15 @@ class CoworkService:
                     return content
         return None
 
+    def connector_action_authorized(self, item_id: str, user_id: str, fingerprint: str) -> bool:
+        return self.store.fetchone(
+            """SELECT 1 FROM approvals AS approval
+               JOIN cowork_runs AS run ON run.task_id=approval.task_id
+               WHERE run.item_id=? AND run.user_id=? AND approval.resource=?
+                 AND approval.status='approved' LIMIT 1""",
+            (item_id, user_id, fingerprint),
+        ) is not None
+
     def task_title(self, task_id: str, user_id: str) -> Optional[str]:
         row = self.store.fetchone(
             """SELECT item.title FROM cowork_runs AS run

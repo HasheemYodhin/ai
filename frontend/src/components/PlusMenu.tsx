@@ -1,3 +1,4 @@
+import { connectorState, connectorStateLabel } from './McpConnectorDetails'
 import { useDialogFocus } from '@/hooks/useDialogFocus'
 import { useState, useRef, useEffect } from 'react'
 import {
@@ -144,10 +145,11 @@ export function PlusMenu({
 
 
   const connectorAvailable = (server: typeof mcpServers[number]) =>
-    server.connected || (!!server.processRunning && server.tools.length > 0)
+    connectorState(server) === 'ready' && server.tools.length > 0
   const allTools = mcpServers.flatMap(s => s.tools.map(t => ({
     server: s.name,
     tool: t,
+    id: Object.entries(s.toolIds ?? {}).find(([, name]) => name === t)?.[0] ?? `mcp__${s.name}__${t}`,
     connected: connectorAvailable(s),
   })))
 
@@ -212,14 +214,14 @@ export function PlusMenu({
                 return <SubItem key={s.name}
                   onClick={() => available && setAgentMode(
                     `Connector: ${s.name}`, undefined, undefined,
-                    s.tools.map(tool => `mcp__${s.name}__${tool}`),
+                    Object.keys(s.toolIds ?? {}).length ? Object.keys(s.toolIds ?? {}) : s.tools.map(tool => `mcp__${s.name}__${tool}`),
                   )}
                   disabled={!available}
                   active={mode.kind === 'agent' && mode.label === `Connector: ${s.name}`}
                 >
                   <ConnectorMenuIcon name={s.name} status={s.connected ? 'connected' : available ? 'available' : 'stopped'} />
                   <span className="truncate">{s.name}</span>
-                  <span className="text-[9px] text-text-tertiary ml-auto flex-shrink-0">{s.tools.length} tools</span>
+                  <span className="text-[9px] text-text-tertiary ml-auto flex-shrink-0">{connectorStateLabel(s)} · {s.tools.length} tools</span>
                 </SubItem>
               })
             )}
@@ -232,11 +234,11 @@ export function PlusMenu({
             ) : allTools.length === 0 ? (
               <EmptyHint>No tools available — connect an MCP server first.</EmptyHint>
             ) : (
-              allTools.map(({ server, tool, connected }) => (
+              allTools.map(({ server, tool, id, connected }) => (
                 <SubItem key={`${server}.${tool}`}
                   onClick={() => connected && setAgentMode(
                     `Plugin: ${tool}`, undefined, undefined,
-                    [`mcp__${server}__${tool}`],
+                    [id],
                   )}
                   disabled={!connected}
                   active={mode.kind === 'agent' && mode.label === `Plugin: ${tool}`}

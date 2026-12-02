@@ -572,6 +572,12 @@ export class ApiClient {
     return this.platformRequest(`/tasks/${encodeURIComponent(id)}`)
   }
 
+  async decidePlatformApproval(id: string, allow: boolean): Promise<void> {
+    await this.platformRequest(`/approvals/${encodeURIComponent(id)}/decision`, {
+      method: 'POST', body: JSON.stringify({ allow }),
+    })
+  }
+
   async listPlatformTaskEvents(id: string): Promise<PlatformTaskEvent[]> {
     const data = await this.platformRequest<{ events: PlatformTaskEvent[] }>(
       `/tasks/${encodeURIComponent(id)}/events`,
@@ -762,7 +768,7 @@ export class ApiClient {
   }
 
   /** Fetch connected MCP servers and their tools. */
-  async testMcpConnection(name: string): Promise<{ verifiedAt: number }> {
+  async testMcpConnection(name: string): Promise<{ verifiedAt: number; verified?: string }> {
     const response = await fetch(`${this.baseUrl}/v1/mcp/test`, {
       method: 'POST',
       headers: this.getHeaders(),
@@ -770,6 +776,22 @@ export class ApiClient {
       signal: AbortSignal.timeout(10_000),
     })
     if (!response.ok) throw await responseError(response, 'Could not test the connector')
+    return response.json()
+  }
+
+  async verifyMcpAccount(name: string, repository: string, path: string): Promise<{ verified: string }> {
+    const response = await fetch(`${this.baseUrl}/v1/mcp/verify-account`, {
+      method: 'POST', headers: this.getHeaders(), body: JSON.stringify({ name, repository, path }),
+    })
+    if (!response.ok) throw await responseError(response, 'Could not verify connector account access')
+    return response.json()
+  }
+
+  async replaceMcpCredentials(name: string, env: Record<string, string>, args?: string[]): Promise<{ connected: boolean }> {
+    const response = await fetch(`${this.baseUrl}/v1/mcp/servers/${encodeURIComponent(name)}/credentials`, {
+      method: 'PATCH', headers: this.getHeaders(), body: JSON.stringify({ env, args }),
+    })
+    if (!response.ok) throw await responseError(response, 'Could not replace the connector credentials')
     return response.json()
   }
 
@@ -798,7 +820,7 @@ export class ApiClient {
     const response = await fetch(`${this.baseUrl}/v1/mcp/servers`, {
       method: 'POST',
       headers: this.getHeaders(),
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, transport: 'stdio' }),
     })
     if (!response.ok) {
       const body = await response.json().catch(() => null)
@@ -1060,6 +1082,7 @@ export class ApiClient {
       useToolSearch?: boolean
       maxSteps?: number | null
       allowedTools?: string[]
+      requireMcpScope?: boolean
       contextCompactionThreshold?: number
       contextCompactionKeepRecent?: number
       systemPrompt?: string
@@ -1082,6 +1105,7 @@ export class ApiClient {
         use_tool_search: options.useToolSearch,
         max_steps: options.maxSteps ?? undefined,
         allowed_tools: options.allowedTools,
+        require_mcp_scope: options.requireMcpScope,
         context_compaction_threshold: options.contextCompactionThreshold,
         context_compaction_keep_recent: options.contextCompactionKeepRecent,
         system_prompt: options.systemPrompt,

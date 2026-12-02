@@ -1,3 +1,4 @@
+import { McpConnectorDetails } from './McpConnectorDetails'
 import { useDialogFocus } from '@/hooks/useDialogFocus'
 import { useState, useMemo, useCallback, useEffect, useRef, type FormEvent } from 'react'
 import { DEFAULT_SETTINGS, useSettings, type AppSettings } from '@/hooks/useSettings'
@@ -32,7 +33,6 @@ import {
   Search,
   KeyRound,
   Plug,
-  Wrench,
   BarChart3,
   Loader2,
   ShieldCheck,
@@ -83,8 +83,6 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const selectedModel = models.find(model => model.id === localSettings.model)
   const outputLimit = Math.min(32768, selectedModel?.maxOutputTokens ?? 32768)
   const [connectionCheck, setConnectionCheck] = useState<{ url: string; message: string } | null>(null)
-  const [connectorChecks, setConnectorChecks] = useState<Record<string, string>>({})
-  const [connectorBeingTested, setConnectorBeingTested] = useState<string | null>(null)
   const [checkingConnection, setCheckingConnection] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
   const [isSavedAlert, setIsSavedAlert] = useState(false)
@@ -295,24 +293,6 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       setConnectionCheck({ url: draftUrl, message })
     } finally {
       setCheckingConnection(false)
-    }
-  }
-
-  const checkConnector = async (name: string, reconnect = false) => {
-    setConnectorBeingTested(name)
-    try {
-      if (reconnect) {
-        await apiClient.reconnectMcpServer(name)
-        setConnectorChecks(previous => ({ ...previous, [name]: 'Connection restarted' }))
-      } else {
-        const result = await apiClient.testMcpConnection(name)
-        setConnectorChecks(previous => ({ ...previous, [name]: `MCP session responded ${new Date(result.verifiedAt).toLocaleString()}` }))
-      }
-    } catch (error) {
-      setConnectorChecks(previous => ({ ...previous, [name]: error instanceof Error ? error.message : 'Connector check failed.' }))
-    } finally {
-      setConnectorBeingTested(null)
-      reloadMcp()
     }
   }
 
@@ -1016,40 +996,11 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {mcpServers.map(s => (
-                      <div key={s.name} className="p-3 rounded-xl border border-border dark:border-border-dark bg-surface-secondary dark:bg-surface-dark-tertiary">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className={`w-1.5 h-1.5 rounded-full ${s.connected ? 'bg-green-500' : 'bg-gray-400'}`} />
-                            <span className="text-xs font-semibold text-text-primary dark:text-text-dark-primary">{s.name}</span>
-                          </div>
-                          <span className="text-xs text-text-tertiary">{(s.processRunning ?? s.connected) ? 'MCP initialized' : 'Configuration saved · Process stopped'}</span>
-                        </div>
-                        <p className="text-xs font-mono text-text-tertiary mt-1 truncate">{s.command} {s.args?.join(' ')}</p>
-                        <p className="mt-1 text-xs text-text-tertiary">
-                          {s.tools?.length ?? 0} tools discovered · {s.authenticationStatus === 'configured' ? 'Credential configured' : s.authenticationStatus === 'missing' ? 'Credential missing' : 'Account authentication unverified'}
-                          {s.checkedAt ? ` · Checked ${new Date(s.checkedAt).toLocaleTimeString()}` : ''}
-                        </p>
-                        {s.message && <p className="mt-1 text-xs text-text-secondary">{s.message}</p>}
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                          <button type="button" onClick={() => void checkConnector(s.name)} disabled={connectorBeingTested !== null || !(s.sessionInitialized ?? s.processRunning ?? s.connected)}
-                            className="font-semibold text-accent underline disabled:opacity-50">Test connection</button>
-                          {(!s.connected || s.failureStage) && (
-                            <button type="button" onClick={() => void checkConnector(s.name, true)} disabled={connectorBeingTested !== null}
-                              className="font-semibold text-accent underline disabled:opacity-50">{s.sessionInitialized ? 'Reconnect' : 'Retry'}</button>
-                          )}
-                          {connectorChecks[s.name] && <span role="status">{connectorChecks[s.name]}</span>}
-                        </div>
-                        {s.tools?.length > 0 && (
-                          <div className="flex flex-wrap gap-1 mt-2">
-                            {s.tools.map(t => (
-                              <span key={t} className="flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-surface dark:bg-surface-dark text-text-secondary dark:text-text-dark-secondary">
-                                <Wrench className="w-2.5 h-2.5" /> {t}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                    {mcpServers.map(server => (
+                      <article key={server.name} className="space-y-2 rounded-xl border border-border p-3 dark:border-border-dark">
+                        <h3 className="text-xs font-semibold">{server.name}</h3>
+                        <McpConnectorDetails server={server} reload={reloadMcp} />
+                      </article>
                     ))}
                   </div>
                 )}
@@ -1080,7 +1031,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     ))}
                   </div>
                   <p className="text-[11px] text-text-tertiary dark:text-text-dark-tertiary leading-relaxed">
-                    Ask requires approval for sensitive built-in tools and MCP tools. Allow runs them under the server’s existing restrictions. Deny blocks both groups. Cowork and scheduled runs use their own policy.
+                    Ask requires approval for sensitive built-in tools. Connector calls require approval. Under Deny, an explicitly scoped connector read can request Allow once. Cowork and scheduled runs use their own policies.
                   </p>
                 </div>
 

@@ -41,7 +41,7 @@ class _ToolList(list):
         return False
 
 
-tool_execution_policy: ContextVar[Optional[Callable[[str, str], bool]]] = ContextVar(
+tool_execution_policy: ContextVar[Optional[Callable[[str, str, Dict[str, Any]], bool]]] = ContextVar(
     "tool_execution_policy", default=None
 )
 
@@ -243,7 +243,7 @@ class ToolRegistry:
             # Try plain function registry first
             if name in self._fn_tools:
                 policy = tool_execution_policy.get()
-                if policy and not policy(name, ""):
+                if policy and not policy(name, "", args):
                     raise PermissionError(
                         f"Tool '{name}' is blocked by the current permission mode."
                     )
@@ -276,7 +276,7 @@ class ToolRegistry:
         """
         start = time.monotonic()
         policy = tool_execution_policy.get()
-        if policy and not policy(call.tool_name, call.call_id):
+        if policy and not policy(call.tool_name, call.call_id, call.arguments):
             return ToolResult(
                 tool_name=call.tool_name,
                 call_id=call.call_id,
