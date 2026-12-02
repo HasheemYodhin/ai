@@ -7,11 +7,14 @@ COPY frontend/ ./
 # Public site address for the canonical link and sitemap.xml (optional).
 ARG SITE_URL=""
 RUN SITE_URL="$SITE_URL" npm run build
+RUN npm install --prefix /opt/dabba-mcp --ignore-scripts --no-audit --no-fund \
+      @modelcontextprotocol/server-github@2025.4.8
 
 FROM python:3.10-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DABBA_DATA_DIR=/data \
+    XDG_CONFIG_HOME=/data \
     DABBA_FRONTEND_DIR=/app/frontend \
     DABBA_MODEL_PATH=rule_based
 WORKDIR /app
@@ -35,6 +38,11 @@ COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY dabba/ ./dabba/
 COPY bin/dabba /usr/local/bin/dabba
 COPY --from=frontend-builder /build/frontend/dist/ ./frontend/
+COPY --from=frontend-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=frontend-builder /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=frontend-builder /opt/dabba-mcp/node_modules /app/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 RUN groupadd --system dabba \
     && useradd --system --gid dabba --home-dir /app dabba \
@@ -42,6 +50,7 @@ RUN groupadd --system dabba \
     && chown -R dabba:dabba /app /data /usr/local/bin/dabba
 ENV TMPDIR=/data/tmp
 USER dabba
+RUN npx --offline -y @modelcontextprotocol/server-github </dev/null
 
 EXPOSE 8080
 VOLUME ["/data"]
@@ -51,13 +60,11 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["python3", "-m", "dabba.api.server", "--host", "0.0.0.0", "--port", "8080"]
 
-# Optional development target for coding/worktree tools and npx-based stdio
-# MCP servers. These tools are deliberately excluded from the production
-# image because Debian's npm package pulls hundreds of build-only packages.
+# Optional development target for coding and worktree tools.
 FROM runtime AS developer-runtime
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl git nodejs npm \
+      curl git \
     && rm -rf /var/lib/apt/lists/*
 USER dabba
 

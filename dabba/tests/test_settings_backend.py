@@ -154,6 +154,7 @@ def test_mcp_status_keeps_discovery_separate_from_account_authentication(monkeyp
         status=lambda: {
             "servers": ["fixture"],
             "tools_by_server": {"fixture": ["list_items"]},
+            "failures": {},
         }
     )
     proxy = SimpleNamespace(mcp_manager=manager, _get_registry=lambda: None)
@@ -165,6 +166,7 @@ def test_mcp_status_keeps_discovery_separate_from_account_authentication(monkeyp
     )
     server = asyncio.run(endpoint())["servers"][0]
     assert server["connected"] and server["processRunning"]
+    assert server["sessionInitialized"]
     assert server["tools"] == ["list_items"]
     assert not server["authenticated"]
     assert server["authenticationStatus"] == "unverified"

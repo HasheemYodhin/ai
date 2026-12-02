@@ -1439,27 +1439,35 @@ def create_agent_router() -> APIRouter:
     async def mcp_status():
         """Every server in mcp_servers.json plus its live connection state — for the extension's MCP panel."""
         proxy = _get_agent_proxy()
-        proxy._get_registry()  # ensures connect() has run at least once this process
-        from dabba.agent.mcp_client import load_mcp_config
+        await asyncio.to_thread(proxy._get_registry)
+        from dabba.agent.mcp_client import MCP_STARTUP_ERRORS, load_mcp_config
 
         configured = load_mcp_config()
         live = proxy.mcp_manager.status()
         servers = []
         checked_at = int(time.time() * 1000)
         for name, cfg in configured.items():
-            running = name in live["servers"]
+            initialized = name in live["servers"]
+            failure = live["failures"].get(name)
+            running = initialized and failure != "ping"
             tools = live["tools_by_server"].get(name, [])
-            linkedin = name.lower() == "linkedin"
-            credential_configured = linkedin and bool(
-                cfg.env.get("LINKEDIN_ACCESS_TOKEN", "").strip()
+            credential_key = {
+                "linkedin": "LINKEDIN_ACCESS_TOKEN",
+                "github": "GITHUB_PERSONAL_ACCESS_TOKEN",
+            }.get(name.lower())
+            credential_configured = bool(
+                credential_key and cfg.env.get(credential_key, "").strip()
             )
-            needs_credentials = linkedin and not credential_configured
-            if not running:
-                status, message = "stopped", "The connector process is not running."
+            needs_credentials = bool(credential_key and not credential_configured)
+            if failure:
+                status = "degraded" if running else "stopped"
+                message = MCP_STARTUP_ERRORS[failure]
+            elif not running:
+                status, message = "stopped", "Configuration saved. Retry to start the connector."
             elif needs_credentials:
                 status, message = (
                     "authentication_required",
-                    "LinkedIn is running in public mode. Configure an account token for account tools.",
+                    "MCP initialized. Configure an account token to use account tools.",
                 )
             elif not tools:
                 status, message = (
@@ -1475,6 +1483,8 @@ def create_agent_router() -> APIRouter:
                     "args": cfg.args,
                     "connected": status == "connected",
                     "processRunning": running,
+                    "sessionInitialized": initialized,
+                    "failureStage": failure,
                     "authenticated": False,
                     "authenticationStatus": (
                         "configured"
@@ -1494,7 +1504,7 @@ def create_agent_router() -> APIRouter:
     @router.post("/v1/mcp/test")
     async def test_mcp_connection(req: VerifyMcpRequest):
         proxy = _get_agent_proxy()
-        proxy._get_registry()
+        await asyncio.to_thread(proxy._get_registry)
         if req.name not in proxy.mcp_manager.status()["servers"]:
             raise HTTPException(
                 status_code=404, detail="This connector has no active MCP session."
@@ -1510,28 +1520,41 @@ def create_agent_router() -> APIRouter:
 
     @router.post("/v1/mcp/reload")
     async def mcp_reload():
-        """
-        Re-read mcp_servers.json and connect any newly-added servers without
-        a full process restart. Editing or removing an already-connected
-        server still needs a restart — McpClientManager.connect() only adds
-        new sessions, it can't tear down or reconfigure a live one.
-        """
+        """Reconcile saved connector configurations with live MCP sessions."""
         proxy = _get_agent_proxy()
         from dabba.agent.mcp_client import load_mcp_config, register_mcp_tools
 
         configs = load_mcp_config()
-        summary = proxy.mcp_manager.connect(configs)
-        added = register_mcp_tools(proxy._get_registry(), proxy.mcp_manager)
+        registry = await asyncio.to_thread(proxy._get_registry)
+        summary = await asyncio.to_thread(proxy.mcp_manager.connect, configs)
+        added = register_mcp_tools(registry, proxy.mcp_manager)
         return {**summary, "tools_added": added}
+
+    @router.post("/v1/mcp/reconnect")
+    async def reconnect_mcp_server(req: VerifyMcpRequest):
+        from dabba.agent.mcp_client import load_mcp_config, register_mcp_tools
+
+        configs = load_mcp_config()
+        if req.name not in configs:
+            raise HTTPException(status_code=404, detail="This connector has no saved configuration.")
+        proxy = _get_agent_proxy()
+        registry = await asyncio.to_thread(proxy._get_registry)
+        summary = await asyncio.to_thread(
+            proxy.mcp_manager.connect, configs, reconnect=req.name
+        )
+        register_mcp_tools(registry, proxy.mcp_manager)
+        if req.name not in summary["connected"]:
+            raise HTTPException(
+                status_code=502,
+                detail=summary["failed"].get(
+                    req.name, "Connector startup has not completed. Refresh its status and retry if needed."
+                ),
+            )
+        return {"connected": True}
 
     @router.post("/v1/mcp/servers")
     async def add_mcp_server(req: AddMcpServerRequest):
-        """
-        Adds a new MCP server to mcp_servers.json and connects it immediately
-        (no restart needed — same connect() used by /v1/mcp/reload, which only
-        ever *adds* new sessions). This is how the web UI's "Add connector"
-        form and the VSCode extension's MCP panel both create servers.
-        """
+        """Save a new connector and attempt to start it in the current process."""
         from dabba.agent.mcp_client import (
             load_mcp_config,
             save_mcp_config,
@@ -1552,14 +1575,15 @@ def create_agent_router() -> APIRouter:
                 status_code=409, detail=f"A connector named '{name}' already exists"
             )
 
+        proxy = _get_agent_proxy()
+        registry = await asyncio.to_thread(proxy._get_registry)
         configs[name] = McpServerConfig(
             name=name, command=command, args=req.args, env=req.env
         )
         save_mcp_config(configs)
 
-        proxy = _get_agent_proxy()
-        summary = proxy.mcp_manager.connect(configs)
-        added = register_mcp_tools(proxy._get_registry(), proxy.mcp_manager)
+        summary = await asyncio.to_thread(proxy.mcp_manager.connect, configs)
+        added = register_mcp_tools(registry, proxy.mcp_manager)
         return {**summary, "tools_added": added}
 
     @router.delete("/v1/mcp/servers/{name}")
@@ -1580,8 +1604,9 @@ def create_agent_router() -> APIRouter:
         from dabba.agent.mcp_client import register_mcp_tools
 
         proxy = _get_agent_proxy()
-        summary = proxy.mcp_manager.connect(configs)
-        register_mcp_tools(proxy._get_registry(), proxy.mcp_manager)
+        registry = await asyncio.to_thread(proxy._get_registry)
+        summary = await asyncio.to_thread(proxy.mcp_manager.connect, configs)
+        register_mcp_tools(registry, proxy.mcp_manager)
 
         return {"deleted": name, **summary}
 

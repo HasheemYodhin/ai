@@ -313,6 +313,8 @@ export interface McpServer {
   args: string[]
   connected: boolean
   processRunning?: boolean
+  sessionInitialized?: boolean
+  failureStage?: 'launch' | 'initialize' | 'discovery' | 'ping' | null
   authenticated?: boolean
   authenticationStatus?: 'configured' | 'missing' | 'unverified'
   checkedAt?: number

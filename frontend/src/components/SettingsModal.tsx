@@ -298,15 +298,21 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     }
   }
 
-  const checkConnector = async (name: string) => {
+  const checkConnector = async (name: string, reconnect = false) => {
     setConnectorBeingTested(name)
     try {
-      const result = await apiClient.testMcpConnection(name)
-      setConnectorChecks(previous => ({ ...previous, [name]: `Responded ${new Date(result.verifiedAt).toLocaleString()}` }))
+      if (reconnect) {
+        await apiClient.reconnectMcpServer(name)
+        setConnectorChecks(previous => ({ ...previous, [name]: 'Connection restarted' }))
+      } else {
+        const result = await apiClient.testMcpConnection(name)
+        setConnectorChecks(previous => ({ ...previous, [name]: `MCP session responded ${new Date(result.verifiedAt).toLocaleString()}` }))
+      }
     } catch (error) {
       setConnectorChecks(previous => ({ ...previous, [name]: error instanceof Error ? error.message : 'Connector check failed.' }))
     } finally {
       setConnectorBeingTested(null)
+      reloadMcp()
     }
   }
 
@@ -1017,7 +1023,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                             <span className={`w-1.5 h-1.5 rounded-full ${s.connected ? 'bg-green-500' : 'bg-gray-400'}`} />
                             <span className="text-xs font-semibold text-text-primary dark:text-text-dark-primary">{s.name}</span>
                           </div>
-                          <span className="text-xs text-text-tertiary">{(s.processRunning ?? s.connected) ? 'Process running' : 'Process stopped'}</span>
+                          <span className="text-xs text-text-tertiary">{(s.processRunning ?? s.connected) ? 'MCP initialized' : 'Configuration saved · Process stopped'}</span>
                         </div>
                         <p className="text-xs font-mono text-text-tertiary mt-1 truncate">{s.command} {s.args?.join(' ')}</p>
                         <p className="mt-1 text-xs text-text-tertiary">
@@ -1026,8 +1032,12 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                         </p>
                         {s.message && <p className="mt-1 text-xs text-text-secondary">{s.message}</p>}
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                          <button type="button" onClick={() => void checkConnector(s.name)} disabled={connectorBeingTested !== null || !(s.processRunning ?? s.connected)}
+                          <button type="button" onClick={() => void checkConnector(s.name)} disabled={connectorBeingTested !== null || !(s.sessionInitialized ?? s.processRunning ?? s.connected)}
                             className="font-semibold text-accent underline disabled:opacity-50">Test connection</button>
+                          {(!s.connected || s.failureStage) && (
+                            <button type="button" onClick={() => void checkConnector(s.name, true)} disabled={connectorBeingTested !== null}
+                              className="font-semibold text-accent underline disabled:opacity-50">{s.sessionInitialized ? 'Reconnect' : 'Retry'}</button>
+                          )}
                           {connectorChecks[s.name] && <span role="status">{connectorChecks[s.name]}</span>}
                         </div>
                         {s.tools?.length > 0 && (

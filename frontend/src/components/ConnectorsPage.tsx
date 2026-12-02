@@ -70,7 +70,7 @@ const SUGGESTED_CONNECTORS: SuggestedConnector[] = [
     description: 'Work with repositories, issues, pull requests, and code.',
     command: 'npx', args: '-y @modelcontextprotocol/server-github',
     env: 'GITHUB_PERSONAL_ACCESS_TOKEN=',
-    note: 'Create a GitHub personal access token and paste it after the equals sign.',
+    note: 'For a read-only test, use a fine-grained token limited to the test repository with Contents read access. Paste it after the equals sign.',
     iconClass: 'text-white', tileClass: 'bg-[#24292f]',
   },
   {
@@ -476,8 +476,8 @@ function ConnectorSection({ title, connectors, installed, onConnect }: Connector
                 <span className="block truncate text-[13px] font-semibold text-text-primary dark:text-text-dark-primary">{connector.name}</span>
                 <span className="block truncate text-[11px] text-text-secondary dark:text-text-dark-secondary">{connector.description}</span>
               </span>
-              <span className={cn('flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full transition-colors', isInstalled ? 'text-emerald-500' : 'text-text-tertiary group-hover:bg-surface-tertiary group-hover:text-accent dark:group-hover:bg-surface-dark-secondary')} title={isInstalled ? 'Installed' : `Connect ${connector.name}`}>
-                {isInstalled ? <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> : <Plus className="h-4 w-4" />}
+              <span className={cn('flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors', !isInstalled && 'group-hover:bg-surface-tertiary group-hover:text-accent dark:group-hover:bg-surface-dark-secondary')} title={isInstalled ? 'Configuration saved' : `Connect ${connector.name}`}>
+                {isInstalled ? <span className="h-1.5 w-1.5 rounded-full bg-current" /> : <Plus className="h-4 w-4" />}
               </span>
             </button>
           )
@@ -494,6 +494,8 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
   const [preset, setPreset] = useState<ConnectorPreset | null>(null)
   const [deletingName, setDeletingName] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [retryingName, setRetryingName] = useState<string | null>(null)
+  const [retryError, setRetryError] = useState('')
 
   const installed = useMemo(() => new Set(servers.map(server => server.name.toLowerCase())), [servers])
   const suggestions = useMemo(() => {
@@ -526,6 +528,14 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
     }
   }
 
+  const handleRetry = async (name: string) => {
+    setRetryingName(name)
+    setRetryError('')
+    try { await apiClient.reconnectMcpServer(name) }
+    catch (err) { setRetryError((err as Error).message) }
+    finally { setRetryingName(null); reload() }
+  }
+
   return (
     <div className="h-full overflow-y-auto scrollbar-thin bg-surface dark:bg-surface-dark">
       <div className="sticky top-0 z-20 border-b border-border/70 bg-surface/90 px-4 py-2.5 backdrop-blur dark:border-border-dark/70 dark:bg-surface-dark/90">
@@ -552,7 +562,7 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
 
         <section className="mb-9">
           <div className="mb-3 flex items-center gap-2">
-            <h2 className="text-xs font-semibold text-text-primary dark:text-text-dark-primary">Installed</h2>
+            <h2 className="text-xs font-semibold text-text-primary dark:text-text-dark-primary">Saved connectors</h2>
             <span className="text-xs text-text-tertiary">{servers.length}</span>
             <button onClick={reload} className="ml-auto rounded-md p-1 text-text-tertiary transition-colors hover:text-text-primary dark:hover:text-text-dark-primary" title="Refresh"><RefreshCw className="h-3.5 w-3.5" /></button>
           </div>
@@ -563,25 +573,24 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
           ) : servers.length === 0 ? (
             <button onClick={() => openConnector(SUGGESTED_CONNECTORS[0])} className="flex items-center gap-2 text-xs text-text-tertiary transition-colors hover:text-accent"><Plus className="h-4 w-4" /> Add your first connector</button>
           ) : (
-            <div className="flex flex-wrap gap-2">
+            <div className="grid gap-2 sm:grid-cols-2">
               {servers.map(server => {
                 const catalogConnector = SUGGESTED_CONNECTORS.find(connector => connector.name.toLowerCase() === server.name.toLowerCase())
                 return (
                   <div
                     key={server.name}
-                    className="group relative"
-                    title={server.message || `${server.name} - ${server.connected
-                      ? `verified, ${server.tools?.length ?? 0} tools`
-                      : server.verifiedStatus === 'authentication_required'
-                        ? 'authentication required'
-                        : server.processRunning
-                          ? 'running, but no authenticated tools were discovered'
-                          : 'stopped'}`}
+                    className="group relative flex items-start gap-3 rounded-xl border border-border p-3 dark:border-border-dark"
                   >
                     <span className={cn('relative flex h-10 w-10 items-center justify-center rounded-xl border border-border/70 dark:border-border-dark', catalogConnector?.tileClass ?? 'bg-surface-secondary dark:bg-surface-dark-tertiary')}>
                       {catalogConnector ? <ConnectorIcon connector={catalogConnector} /> : <Plug className="h-4 w-4 text-text-tertiary" />}
                       <span className={cn('absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface dark:border-surface-dark', server.connected ? 'bg-emerald-500' : 'bg-gray-400')} />
                     </span>
+                    <div className="min-w-0 flex-1 text-xs">
+                      <p className="font-semibold text-text-primary dark:text-text-dark-primary">{server.name}</p>
+                      <p className="mt-1 text-text-tertiary">{server.connected ? `Running · ${server.tools.length} tools` : server.processRunning ? 'MCP initialized' : 'Saved · Stopped'}</p>
+                      {server.message && <p className="mt-1 text-text-secondary dark:text-text-dark-secondary">{server.message}</p>}
+                      {!server.connected && <button type="button" disabled={retryingName !== null} onClick={() => void handleRetry(server.name)} className="mt-2 font-semibold text-accent disabled:opacity-50">{retryingName === server.name ? 'Connecting…' : server.sessionInitialized ? 'Reconnect' : 'Retry'}</button>}
+                    </div>
                     <button onClick={() => handleDelete(server.name)} disabled={deletingName === server.name} className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 items-center justify-center rounded-full bg-surface text-red-500 shadow ring-1 ring-border group-hover:flex dark:bg-surface-dark-secondary dark:ring-border-dark" title={`Remove ${server.name}`}>
                       {deletingName === server.name ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Trash2 className="h-2.5 w-2.5" />}
                     </button>
@@ -590,6 +599,7 @@ export function ConnectorsPage({ onOpenSkills }: ConnectorsPageProps) {
               })}
             </div>
           )}
+          {retryError && <p role="alert" className="mt-2 text-xs text-red-500">{retryError}</p>}
         </section>
 
         {query.trim() ? (

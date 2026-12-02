@@ -28,8 +28,10 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import os
 import queue
 import threading
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -44,6 +46,12 @@ logger = get_logger("dabba.agent.mcp_client")
 MCP_CONFIG_PATH = get_dabba_config_dir() / "mcp_servers.json"
 MCP_CALL_TIMEOUT_SECONDS = 60
 MCP_CONNECT_TIMEOUT_SECONDS = 30
+MCP_STARTUP_ERRORS = {
+    "launch": "Could not launch the connector. Check that the command is installed and executable on the Dabba server.",
+    "initialize": "The connector exited or did not complete MCP initialization. Check its command, arguments, and credential configuration, then retry.",
+    "discovery": "MCP initialized, but tool discovery failed. Retry or check the connector configuration.",
+    "ping": "The MCP session did not respond. Reconnect to start a new session.",
+}
 
 
 @dataclass
@@ -170,6 +178,7 @@ class McpClientManager:
         self._server_configs: Dict[
             str, McpServerConfig
         ] = {}  # server name -> McpServerConfig
+        self._failures: Dict[str, str] = {}
         self._lock = threading.Lock()
 
     # -- background loop + supervisor task --------------------------------
@@ -218,8 +227,6 @@ class McpClientManager:
 
     async def _supervisor_loop(self) -> None:
         """The one task every MCP context manager is entered and exited from."""
-        from contextlib import AsyncExitStack
-
         exit_stack = AsyncExitStack()
         try:
             while True:
@@ -235,15 +242,15 @@ class McpClientManager:
                     break
                 try:
                     if kind == "connect":
-                        # payload is Dict[str, McpServerConfig]
+                        configs, reconnect = payload
                         # Reconcile: if there is any server in self._sessions that is not in configs,
                         # or if its config (command, args, env) changed, we reload everything.
-                        changed = False
+                        changed = reconnect in self._sessions
                         for name in list(self._sessions.keys()):
-                            if name not in payload:
+                            if name not in configs:
                                 changed = True
                                 break
-                            cfg = payload[name]
+                            cfg = configs[name]
                             old_cfg = self._server_configs.get(name)
                             if (
                                 not old_cfg
@@ -264,14 +271,25 @@ class McpClientManager:
                             self._connected_tools.clear()
                             self._server_configs.clear()
 
-                        result = await self._do_connect(exit_stack, payload)
+                        self._failures = {
+                            name: stage
+                            for name, stage in self._failures.items()
+                            if name in configs
+                        }
+                        result = await self._do_connect(exit_stack, configs)
                     elif kind == "call":
                         result = await self._do_call(payload)
                     elif kind == "ping":
                         session = self._sessions.get(payload)
                         if session is None:
                             raise ValueError("Connector is not connected.")
-                        result = await asyncio.wait_for(session.send_ping(), timeout=5)
+                        try:
+                            result = await asyncio.wait_for(session.send_ping(), timeout=5)
+                        except Exception:
+                            self._failures[payload] = "ping"
+                            raise RuntimeError(MCP_STARTUP_ERRORS["ping"]) from None
+                        if self._failures.get(payload) == "ping":
+                            self._failures.pop(payload, None)
                     else:
                         raise ValueError(f"Unknown supervisor request kind: {kind}")
                     result_future.set_result(result)
@@ -289,29 +307,32 @@ class McpClientManager:
     # -- connecting --------------------------------------------------------
 
     def connect(
-        self, configs: Optional[Dict[str, McpServerConfig]] = None
+        self,
+        configs: Optional[Dict[str, McpServerConfig]] = None,
+        *,
+        reconnect: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Connect to every configured MCP server not already connected.
 
         Safe to call repeatedly (e.g. once per _get_registry() call) —
-        already-connected servers are skipped rather than reconnected.
+        healthy sessions are reused unless a reconnect is requested.
 
         Returns:
             {"connected": [server names], "failed": {server name: reason}}
         """
         configs = configs if configs is not None else load_mcp_config()
-        if not configs:
+        if not configs and not self._sessions and not self._failures:
             return {"connected": [], "failed": {}}
-
-        fut = self._submit("connect", configs)
+        fut = self._submit("connect", (configs, reconnect))
         try:
             return fut.result(timeout=MCP_CONNECT_TIMEOUT_SECONDS)
-        except Exception as exc:
-            logger.error("MCP connect failed: %s", exc)
+        except Exception:
+            message = "Connector startup has not completed. Refresh its status and retry if needed."
+            logger.warning(message)
             return {
                 "connected": [],
-                "failed": {n: str(exc) for n in configs if n not in self._sessions},
+                "failed": {n: message for n in configs if n not in self._sessions},
             }
 
     async def _do_connect(
@@ -324,22 +345,33 @@ class McpClientManager:
         failed: Dict[str, str] = {}
 
         for name, cfg in configs.items():
-            if name in self._sessions:
+            if name in self._sessions and name not in self._failures:
                 connected.append(name)
                 continue
+            stage = "launch"
             try:
-                params = StdioServerParameters(
-                    command=cfg.command, args=cfg.args, env=cfg.env or None
-                )
-                read, write = await exit_stack.enter_async_context(stdio_client(params))
-                session = await exit_stack.enter_async_context(
-                    ClientSession(read, write)
-                )
-                await session.initialize()
-                tools_result = await session.list_tools()
-
-                self._sessions[name] = session
-                self._server_configs[name] = cfg
+                session = self._sessions.get(name)
+                if session is None:
+                    async with AsyncExitStack() as attempt:
+                        # The child can emit credentials or upstream response bodies on stderr.
+                        # Keep diagnostics limited to the stage recorded below.
+                        stderr = attempt.enter_context(open(os.devnull, "w"))
+                        params = StdioServerParameters(
+                            command=cfg.command, args=cfg.args, env=cfg.env or None
+                        )
+                        read, write = await attempt.enter_async_context(
+                            stdio_client(params, errlog=stderr)
+                        )
+                        stage = "initialize"
+                        session = await attempt.enter_async_context(
+                            ClientSession(read, write)
+                        )
+                        await asyncio.wait_for(session.initialize(), timeout=10)
+                        exit_stack.push_async_callback(attempt.pop_all().aclose)
+                    self._sessions[name] = session
+                    self._server_configs[name] = cfg
+                stage = "discovery"
+                tools_result = await asyncio.wait_for(session.list_tools(), timeout=10)
                 for tool in tools_result.tools:
                     namespaced = f"mcp__{name}__{tool.name}"
                     self._connected_tools[namespaced] = {
@@ -348,15 +380,17 @@ class McpClientManager:
                         "description": tool.description or "",
                         "input_schema": tool.inputSchema or {},
                     }
+                self._failures.pop(name, None)
                 connected.append(name)
                 logger.info(
                     "Connected MCP server '%s' (%d tools)",
                     name,
                     len(tools_result.tools),
                 )
-            except Exception as exc:
-                failed[name] = str(exc)
-                logger.error("Failed to connect MCP server '%s': %s", name, exc)
+            except Exception:
+                self._failures[name] = stage
+                failed[name] = MCP_STARTUP_ERRORS[stage]
+                logger.warning("MCP startup failed for %r during %s", name, stage)
 
         return {"connected": connected, "failed": failed}
 
@@ -425,7 +459,11 @@ class McpClientManager:
         by_server: Dict[str, List[str]] = {}
         for info in self._connected_tools.values():
             by_server.setdefault(info["server"], []).append(info["tool"])
-        return {"servers": list(self._sessions.keys()), "tools_by_server": by_server}
+        return {
+            "servers": list(self._sessions.keys()),
+            "tools_by_server": by_server,
+            "failures": dict(self._failures),
+        }
 
     def close(self) -> None:
         """Tear down every server connection. Best-effort — used at process shutdown."""
@@ -435,8 +473,8 @@ class McpClientManager:
             fut = self._submit("shutdown", None)
             try:
                 fut.result(timeout=10)
-            except Exception as exc:
-                logger.warning("Error closing MCP connections: %s", exc)
+            except Exception:
+                logger.warning("Error closing MCP connections")
         if self._thread is not None:
             self._thread.join(timeout=10)
         self._loop = None

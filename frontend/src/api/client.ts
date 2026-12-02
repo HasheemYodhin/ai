@@ -784,6 +784,15 @@ export class ApiClient {
     return response.json()
   }
 
+  async reconnectMcpServer(name: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/v1/mcp/reconnect`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name }),
+    })
+    if (!response.ok) throw await responseError(response, 'Could not reconnect the connector')
+  }
+
   /** Adds a new MCP connector to mcp_servers.json and connects it immediately. */
   async addMcpServer(input: { name: string; command: string; args?: string[]; env?: Record<string, string> }): Promise<void> {
     const response = await fetch(`${this.baseUrl}/v1/mcp/servers`, {
