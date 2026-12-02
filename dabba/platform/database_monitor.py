@@ -1,5 +1,6 @@
 """Read-only health and storage checks for Dabba's database backends."""
 
+import os
 import shutil
 import sqlite3
 from contextlib import closing
@@ -72,12 +73,47 @@ def _postgres_check(store: PlatformStore) -> dict:
     return check
 
 
+def _postgres_storage(database: dict) -> tuple[dict | None, str | None]:
+    volume = os.getenv("DABBA_POSTGRES_DISK_PATH", "").strip()
+    if volume:
+        try:
+            path = Path(volume)
+            if not path.is_absolute() or not path.is_dir():
+                return None, "volume_unavailable"
+            disk = shutil.disk_usage(path)
+        except (OSError, ValueError):
+            return None, "volume_unavailable"
+        return {
+            "source": "postgres_volume", "totalBytes": disk.total,
+            "usedBytes": disk.used, "freeBytes": disk.free,
+        }, None
+
+    raw_limit = os.getenv("DABBA_POSTGRES_STORAGE_LIMIT_BYTES", "").strip()
+    if not raw_limit:
+        return None, "unconfigured"
+    try:
+        limit = int(raw_limit)
+        if not 0 < limit < 2**53:
+            return None, "invalid_limit"
+    except ValueError:
+        return None, "invalid_limit"
+    size = database.get("sizeBytes")
+    if size is None:
+        return None, "size_unavailable"
+    return {
+        "source": "postgres_budget", "totalBytes": limit,
+        "usedBytes": size, "freeBytes": max(0, limit - size),
+    }, None
+
+
 def database_snapshot(store: PlatformStore, conversation_path: Path) -> dict:
     if store.postgres_url:
         database = _postgres_check(store)
+        storage, issue = _postgres_storage(database)
         return {
             "engine": "postgresql", "status": database["status"],
-            "checkedAt": utc_ms(), "databases": [database], "storage": None,
+            "checkedAt": utc_ms(), "databases": [database],
+            "storage": storage, "storageIssue": issue,
         }
 
     platform = _sqlite_check(store.path, "Platform", "users")

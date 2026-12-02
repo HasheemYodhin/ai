@@ -1435,7 +1435,13 @@ export type AdminDatabaseSnapshot = {
     journalMode?: string
     connections?: number
   }[]
-  storage: { totalBytes: number; freeBytes: number } | null
+  storage: {
+    totalBytes: number
+    freeBytes: number
+    source?: 'postgres_volume' | 'postgres_budget'
+    usedBytes?: number
+  } | null
+  storageIssue?: 'unconfigured' | 'volume_unavailable' | 'invalid_limit' | 'size_unavailable' | null
 }
 export type CodeExecutionStatus = {
   unavailableReason: string | null

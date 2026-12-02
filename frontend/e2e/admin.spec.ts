@@ -3,8 +3,9 @@ import { expect, test } from '@playwright/test'
 const owner = { id: 'owner', name: 'Hannah Owner', email: 'owner@example.test', role: 'admin', createdAt: 1762000000000, updatedAt: 1762000000000 }
 const member = { id: 'member', name: 'Casey Member', email: 'member@example.test', role: 'member', createdAt: 1762000000000, updatedAt: 1762000000000 }
 
-test('operations dashboard displays backend traffic and database health', async ({ page }) => {
+test('operations and database dashboards show PostgreSQL storage', async ({ page }) => {
   let reachable = true
+  let volumeMounted = false
   await page.addInitScript(() => localStorage.setItem('dabba-session-token', 'fixture-session'))
   await page.route('**/v1/**', async route => {
     const path = new URL(route.request().url()).pathname
@@ -12,17 +13,22 @@ test('operations dashboard displays backend traffic and database health', async 
     if (path.endsWith('/admin/overview')) {
       return route.fulfill({ json: { accounts: { total: 1, admins: 1, suspended: 0 }, activeSessions: 1, tasks: [] } })
     }
-    if (path.endsWith('/admin/operations')) {
+    if (path.endsWith('/admin/operations') || path.endsWith('/admin/database')) {
       if (!reachable) return route.fulfill({ status: 503 })
+      const database = {
+        engine: 'postgresql', status: 'healthy', checkedAt: owner.createdAt,
+        databases: [{ label: 'Dabba database', status: 'healthy', connections: 3 }],
+        storage: volumeMounted
+          ? { source: 'postgres_volume', totalBytes: 16 * 1024 ** 3, usedBytes: 4 * 1024 ** 3, freeBytes: 12 * 1024 ** 3 }
+          : { source: 'postgres_budget', totalBytes: 4 * 1024 ** 2, usedBytes: 1024 ** 2, freeBytes: 3 * 1024 ** 2 },
+      }
+      if (path.endsWith('/admin/database')) return route.fulfill({ json: database })
       return route.fulfill({ json: {
         backend: {
           version: '0.1.0', localModelLoaded: false, uptimeSeconds: 180, requests: 12, serverErrors: 2,
           averageResponseMs: 33.2, traffic: [{ startedAt: owner.createdAt, requests: 12, serverErrors: 2 }],
         },
-        database: {
-          engine: 'postgresql', status: 'healthy', checkedAt: owner.createdAt,
-          databases: [{ label: 'Dabba database', status: 'healthy', connections: 3 }], storage: null,
-        },
+        database,
       } })
     }
     return route.fulfill({ json: [] })
@@ -33,13 +39,20 @@ test('operations dashboard displays backend traffic and database health', async 
   await expect(page.getByRole('heading', { name: 'Backend' })).toBeVisible()
   await expect(page.getByText('33.2 ms')).toBeVisible()
   await expect(page.getByRole('list', { name: 'API responses by minute' })).toContainText('12 responses · 2 server errors')
-  await expect(page.getByRole('heading', { name: 'PostgreSQL' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'PostgreSQL', exact: true })).toBeVisible()
   await expect(page.getByText('Database client connections')).toBeVisible()
+  await expect(page.getByRole('meter', { name: 'PostgreSQL storage budget used' })).toBeVisible()
+  await expect(page.getByText('3 MiB', { exact: true })).toBeVisible()
   reachable = false
   await page.getByRole('button', { name: 'Refresh' }).click()
   await expect(page.getByRole('alert')).toContainText('could not get a fresh reading')
   await expect(page.getByText('Last reading · v0.1.0', { exact: false })).toBeVisible()
   await expect(page.getByText('Last reading · Healthy')).toBeVisible()
+  reachable = true
+  volumeMounted = true
+  await page.getByRole('button', { name: 'Database', exact: true }).click()
+  await expect(page.getByRole('meter', { name: 'PostgreSQL disk space used' })).toBeVisible()
+  await expect(page.getByText('12 GiB', { exact: true })).toBeVisible()
 })
 
 test('database monitoring refreshes and labels an old reading when the API fails', async ({ page }) => {

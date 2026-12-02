@@ -72,6 +72,13 @@ empty installation has the administrator role.
   is open. SQLite shows the platform and conversation stores, file sizes,
   journal mode, and platform volume space. PostgreSQL shows connection health,
   database size, and client connection count when the database exposes them.
+  For PostgreSQL disk space, set `DABBA_POSTGRES_DISK_PATH` to an absolute
+  mount path visible to Dabba for the PostgreSQL data volume. For a managed
+  database without a mounted volume, set `DABBA_POSTGRES_STORAGE_LIMIT_BYTES`
+  on the Dabba service to the storage budget in bytes. Dabba subtracts the
+  reported database size from that budget. The estimate covers this database
+  and excludes other uses of the provider's disk, such as WAL and other databases.
+  A configured volume path takes precedence over the budget.
   The view uses read-only probes. If a probe request fails, any previous reading
   is marked as stale. Administrators need a working session to open the view.
   The existing `/ready` endpoint provides a basic platform storage check

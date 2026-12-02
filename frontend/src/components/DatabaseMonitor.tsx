@@ -76,13 +76,49 @@ export function DatabaseReadings({ snapshot, stale }: { snapshot: AdminDatabaseS
           </div>
         })}
       </div>
-      {snapshot.storage && snapshot.storage.totalBytes > 0 && <div className={panel}>
+      {snapshot.engine === 'postgresql' ? <PostgresStorage snapshot={snapshot} /> : snapshot.storage && snapshot.storage.totalBytes > 0 && <div className={panel}>
         <h2 className="text-base font-semibold">Platform storage volume</h2>
         <meter aria-label="Platform storage used" className="mt-2 h-4 w-full"
           min={0} max={snapshot.storage.totalBytes} value={snapshot.storage.totalBytes - snapshot.storage.freeBytes} />
         <p className={`text-sm ${muted}`}>{bytes(snapshot.storage.freeBytes)} free of {bytes(snapshot.storage.totalBytes)}</p>
       </div>}
   </>
+}
+
+const storageIssues = {
+  unconfigured: 'Disk capacity is unavailable. Configure a mounted PostgreSQL volume or set a database storage budget.',
+  volume_unavailable: 'The configured PostgreSQL volume is unreadable. Check that the volume is mounted and accessible to Dabba.',
+  invalid_limit: 'Set DABBA_POSTGRES_STORAGE_LIMIT_BYTES to a positive whole number of bytes.',
+  size_unavailable: 'The storage budget is configured. Remaining space will appear when PostgreSQL reports the database size.',
+} as const
+
+function PostgresStorage({ snapshot }: { snapshot: AdminDatabaseSnapshot }) {
+  const { storage, storageIssue } = snapshot
+  if (!storage || !storage.source || storage.usedBytes == null || storage.totalBytes <= 0) {
+    return <section className={panel}>
+      <h2 className="text-base font-semibold">PostgreSQL disk space</h2>
+      <p className={`mt-1 text-sm ${muted}`}>{storageIssues[storageIssue ?? 'unconfigured']}</p>
+    </section>
+  }
+
+  const budget = storage.source === 'postgres_budget'
+  const usedPercent = Math.round(storage.usedBytes / storage.totalBytes * 100)
+  return <section className={`${panel} space-y-3`}>
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 className="text-base font-semibold">{budget ? 'PostgreSQL storage budget' : 'PostgreSQL disk space'}</h2>
+      <p className={`text-sm font-medium ${muted}`}>{usedPercent}% used</p>
+    </div>
+    <meter aria-label={budget ? 'PostgreSQL storage budget used' : 'PostgreSQL disk space used'} className="h-4 w-full"
+      min={0} max={storage.totalBytes} value={Math.min(storage.totalBytes, storage.usedBytes)} />
+    <dl className="grid gap-3 text-sm sm:grid-cols-3">
+      <Metric label="Used" value={bytes(storage.usedBytes)} />
+      <Metric label={budget ? 'Remaining budget' : 'Available'} value={bytes(storage.freeBytes)} />
+      <Metric label="Capacity" value={bytes(storage.totalBytes)} />
+    </dl>
+    <p className={`text-xs ${muted}`}>{budget
+      ? 'Estimated from the size of this database and the configured budget.'
+      : 'Measured on the PostgreSQL volume mounted in Dabba.'}</p>
+  </section>
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
