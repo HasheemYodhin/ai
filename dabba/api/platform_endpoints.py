@@ -85,12 +85,16 @@ def _normalize_profile_photo(data: bytes) -> bytes:
                 raise ValueError("Photo exceeds 16 megapixels")
             if getattr(source, "is_animated", False):
                 raise ValueError("Choose a still photo")
-            image = ImageOps.fit(ImageOps.exif_transpose(source), (256, 256)).convert("RGBA")
+            image = ImageOps.fit(ImageOps.exif_transpose(source), (256, 256)).convert(
+                "RGBA"
+            )
             output = BytesIO()
             image.save(output, format="WEBP", quality=86)
             return output.getvalue()
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise ValueError("Choose a valid JPEG, PNG or WebP photo under 16 megapixels") from exc
+        raise ValueError(
+            "Choose a valid JPEG, PNG or WebP photo under 16 megapixels"
+        ) from exc
 
 
 class TaskCreateRequest(BaseModel):
@@ -392,7 +396,9 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         finally:
             await stop_scheduler()
 
-    router = APIRouter(prefix="/v1/platform", tags=["platform"], lifespan=platform_lifespan)
+    router = APIRouter(
+        prefix="/v1/platform", tags=["platform"], lifespan=platform_lifespan
+    )
     tasks = TaskOrchestrator()
     approvals = ApprovalService()
     identity = IdentityService()
@@ -601,8 +607,12 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
 
             connector_grants = McpInvocationApprovals()
 
-            def can_dispatch(name: str, call_id: str, arguments: Dict[str, Any]) -> bool:
-                return not name.startswith("mcp__") or connector_grants.consume(name, call_id, arguments)
+            def can_dispatch(
+                name: str, call_id: str, arguments: Dict[str, Any]
+            ) -> bool:
+                return not name.startswith("mcp__") or connector_grants.consume(
+                    name, call_id, arguments
+                )
 
             async def gated_events(prompt_text):
                 async with contextlib.aclosing(loop.stream_chat(prompt_text)) as events:
@@ -679,15 +689,38 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                         tool_name = str(data.get("name") or "tool")
                         arguments = _cowork_tool_summary(data.get("arguments"))
                         if tool_name.startswith("mcp__") and tool_name.count("__") >= 2:
-                            metadata = shared_proxy.mcp_manager.list_tools().get(tool_name)
-                            action = connector_action(tool_name, data.get("arguments"), metadata)
+                            metadata = shared_proxy.mcp_manager.list_tools().get(
+                                tool_name
+                            )
+                            action = connector_action(
+                                tool_name, data.get("arguments"), metadata
+                            )
                             fingerprint = action.pop("fingerprint")
                             effect = (metadata or {}).get("effect", "unknown")
-                            if effect != "read" and cowork.connector_action_authorized(item["id"], run["userId"], fingerprint):
-                                raise RuntimeError("This connector action was already authorized for this assignment. Check the provider before attempting it again.")
-                            approval = approvals.request(tool_name, action, task_id=run["taskId"], user_id=run["userId"], resource=fingerprint if effect != "read" else None, ttl_seconds=180)
-                            tasks.transition(run["taskId"], "waiting_for_approval", current_step="Waiting for connector approval")
-                            tasks.append_event(run["taskId"], "cowork.connector.approval", {**action, "approvalId": approval["id"]})
+                            if effect != "read" and cowork.connector_action_authorized(
+                                item["id"], run["userId"], fingerprint
+                            ):
+                                raise RuntimeError(
+                                    "This connector action was already authorized for this assignment. Check the provider before attempting it again."
+                                )
+                            approval = approvals.request(
+                                tool_name,
+                                action,
+                                task_id=run["taskId"],
+                                user_id=run["userId"],
+                                resource=fingerprint if effect != "read" else None,
+                                ttl_seconds=180,
+                            )
+                            tasks.transition(
+                                run["taskId"],
+                                "waiting_for_approval",
+                                current_step="Waiting for connector approval",
+                            )
+                            tasks.append_event(
+                                run["taskId"],
+                                "cowork.connector.approval",
+                                {**action, "approvalId": approval["id"]},
+                            )
                             while approval["status"] == "pending":
                                 if tasks.get(run["taskId"])["status"] == "cancelled":
                                     raise RuntimeError("Task was cancelled")
@@ -695,11 +728,21 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                                 approval = approvals.get(approval["id"])
                             if approval["status"] != "approved":
                                 message = "Connector approval was denied or expired. No request reached the provider."
-                                tasks.append_event(run["taskId"], "cowork.tool.finished", {"tool": tool_name, "success": False, "error": message})
+                                tasks.append_event(
+                                    run["taskId"],
+                                    "cowork.tool.finished",
+                                    {
+                                        "tool": tool_name,
+                                        "success": False,
+                                        "error": message,
+                                    },
+                                )
                                 raise RuntimeError(message)
                             if tasks.get(run["taskId"])["status"] == "cancelled":
                                 raise RuntimeError("Task was cancelled")
-                            connector_grants.grant(tool_name, str(data.get("call_id") or ""), fingerprint)
+                            connector_grants.grant(
+                                tool_name, str(data.get("call_id") or ""), fingerprint
+                            )
                             arguments = action
                         tasks.transition(
                             run["taskId"],
@@ -738,7 +781,9 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                             {
                                 "tool": tool_name,
                                 "success": success,
-                                "result": str(data.get("output") or "")[:220] if success and tool_name.startswith("mcp__") else None,
+                                "result": str(data.get("output") or "")[:220]
+                                if success and tool_name.startswith("mcp__")
+                                else None,
                                 "error": str(data.get("error") or "")[:500] or None,
                             },
                         )
@@ -920,7 +965,9 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                     )
             except Exception:
                 healthy = False
-            scheduler_check.update(status="running" if healthy else "degraded", checkedAt=utc_ms())
+            scheduler_check.update(
+                status="running" if healthy else "degraded", checkedAt=utc_ms()
+            )
             await asyncio.sleep(30)
 
     async def start_scheduler() -> None:
@@ -1506,14 +1553,24 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         current_user(authorization)
         try:
             scheduled_skills._validate(
-                body.name, body.instructions, body.cadence, body.intervalMinutes,
-                body.timeOfDay, body.weekdays,
+                body.name,
+                body.instructions,
+                body.cadence,
+                body.intervalMinutes,
+                body.timeOfDay,
+                body.weekdays,
             )
             scheduled_skills._time_zone(body.timeZone)
-            return {"nextRunAt": scheduled_skills._next_run(
-                body.cadence, utc_ms(), body.intervalMinutes,
-                body.timeOfDay, body.weekdays, body.timeZone,
-            )}
+            return {
+                "nextRunAt": scheduled_skills._next_run(
+                    body.cadence,
+                    utc_ms(),
+                    body.intervalMinutes,
+                    body.timeOfDay,
+                    body.weekdays,
+                    body.timeZone,
+                )
+            }
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1524,7 +1581,9 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
     ):
         user = current_user(authorization)
         if not body.instructions.strip():
-            raise HTTPException(status_code=400, detail="Enter instructions to run a preview.")
+            raise HTTPException(
+                status_code=400, detail="Enter instructions to run a preview."
+            )
         prompt = scheduled_skills.prompt_with_context(
             {"instructions": body.instructions.strip()}, user["id"]
         )
@@ -1536,7 +1595,9 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             failure = normalize_provider_error(exc, model=body.model)
             raise HTTPException(status_code=502, detail=str(failure)) from exc
         if not content.strip():
-            raise HTTPException(status_code=502, detail="The model returned an empty preview.")
+            raise HTTPException(
+                status_code=502, detail="The model returned an empty preview."
+            )
         return {"content": content}
 
     @router.post("/scheduled-skills", status_code=201)
@@ -1678,8 +1739,13 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         user = getattr(request.state, "dabba_user", None) or current_user(authorization)
         try:
             profile = await asyncio.to_thread(
-                identity.update_profile, user["id"], body.name, body.bio,
-                job_title=body.jobTitle, location=body.location, avatar_color=body.avatarColor,
+                identity.update_profile,
+                user["id"],
+                body.name,
+                body.bio,
+                job_title=body.jobTitle,
+                location=body.location,
+                avatar_color=body.avatarColor,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1691,13 +1757,19 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         photo = identity.profile_photo(user["id"])
         if photo is None:
             return Response(status_code=204, headers={"Cache-Control": "no-store"})
-        return Response(photo, media_type="image/webp", headers={
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        })
+        return Response(
+            photo,
+            media_type="image/webp",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @router.put("/identity/me/photo", status_code=204)
-    async def put_profile_photo(request: Request, user: Dict[str, Any] = Depends(verified_user)):
+    async def put_profile_photo(
+        request: Request, user: Dict[str, Any] = Depends(verified_user)
+    ):
         data = bytearray()
         async for chunk in request.stream():
             if len(data) + len(chunk) > MAX_PROFILE_PHOTO_BYTES:
@@ -1715,9 +1787,13 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         identity.set_profile_photo(user["id"], None)
         return Response(status_code=204)
 
-    def administrator(response: Response, user: Dict[str, Any] = Depends(verified_user)):
+    def administrator(
+        response: Response, user: Dict[str, Any] = Depends(verified_user)
+    ):
         if user["role"] != "admin":
-            raise HTTPException(status_code=403, detail="Administrator access is required")
+            raise HTTPException(
+                status_code=403, detail="Administrator access is required"
+            )
         response.headers["Cache-Control"] = "no-store"
         return user
 
@@ -1739,30 +1815,42 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             "database": database,
             "backend": {
                 "version": request.app.version,
-                "localModelLoaded": getattr(state.model_engine, "model", None) is not None,
+                "localModelLoaded": getattr(state.model_engine, "model", None)
+                is not None,
                 "resources": state.runtime_monitor.resources(get_platform_data_dir()),
                 **state.runtime_monitor.snapshot(),
             },
         }
 
     @router.get("/admin/providers", dependencies=[Depends(administrator)])
-    def admin_providers(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+    def admin_providers(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
         return admin.list_providers(identity.store, offset, limit)
 
     @router.get("/admin/schedules", dependencies=[Depends(administrator)])
-    def admin_schedules(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+    def admin_schedules(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
         return admin.list_schedules(identity.store, offset, limit)
 
     @router.get("/admin/health", dependencies=[Depends(administrator)])
     async def admin_platform_health(request: Request):
         database = await asyncio.to_thread(admin_database)
-        scheduler = dict(scheduler_check) if scheduler_task and not scheduler_task.done() else {
-            "status": "stopped", "checkedAt": scheduler_check["checkedAt"],
-        }
+        scheduler = (
+            dict(scheduler_check)
+            if scheduler_task and not scheduler_task.done()
+            else {
+                "status": "stopped",
+                "checkedAt": scheduler_check["checkedAt"],
+            }
+        )
         return {
-            "version": request.app.version, "checkedAt": utc_ms(),
+            "version": request.app.version,
+            "checkedAt": utc_ms(),
             "database": {"engine": database["engine"], "status": database["status"]},
-            "scheduler": scheduler, "backgroundTasks": len(background_tasks),
+            "scheduler": scheduler,
+            "backgroundTasks": len(background_tasks),
         }
 
     @router.get("/admin/accounts", dependencies=[Depends(administrator)])
@@ -1774,15 +1862,21 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
         return admin.list_accounts(identity.store, search, offset, limit)
 
     @router.get("/admin/activity", dependencies=[Depends(administrator)])
-    def admin_activity(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+    def admin_activity(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
         return admin.list_activity(identity.store, offset, limit)
 
     @router.get("/admin/sessions", dependencies=[Depends(administrator)])
-    def admin_sessions(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+    def admin_sessions(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
         return admin.list_sessions(identity.store, offset, limit)
 
     @router.delete("/admin/sessions/{session_id}", status_code=204)
-    def admin_session_revoke(session_id: str, user: Dict[str, Any] = Depends(administrator)):
+    def admin_session_revoke(
+        session_id: str, user: Dict[str, Any] = Depends(administrator)
+    ):
         try:
             admin.revoke_session(identity.store, user["id"], session_id)
         except KeyError as exc:
@@ -1805,7 +1899,9 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
 
     @router.patch("/admin/accounts/{account_id}", status_code=204)
     def admin_account_access(
-        account_id: str, body: AccountAccessRequest, user: Dict[str, Any] = Depends(administrator),
+        account_id: str,
+        body: AccountAccessRequest,
+        user: Dict[str, Any] = Depends(administrator),
     ):
         try:
             admin.change_access(identity.store, user["id"], account_id, body.action)
@@ -1938,7 +2034,9 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                 raise KeyError(approval_id)
             return approvals.decide(approval_id, body.allow, user["id"])
         except ValueError as exc:
-            raise HTTPException(409, "This approval has already been resolved or expired.") from exc
+            raise HTTPException(
+                409, "This approval has already been resolved or expired."
+            ) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Approval not found") from exc
         except ValueError as exc:

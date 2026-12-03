@@ -949,7 +949,9 @@ class AgentLoop:
         )
 
         scope = self.config.allowed_tools or []
-        scoped_tool = scope[0] if len(scope) == 1 and scope[0].startswith("mcp__") else None
+        scoped_tool = (
+            scope[0] if len(scope) == 1 and scope[0].startswith("mcp__") else None
+        )
         scoped_call_finished = False
         if self.config.use_planning and not scoped_tool:
             plan_gen = self._stream_planning(message)
@@ -1018,7 +1020,9 @@ class AgentLoop:
                 if scoped_call_finished:
                     tool_calls = []
                 else:
-                    tool_calls = [call for call in tool_calls if call.tool_name == scoped_tool][:1]
+                    tool_calls = [
+                        call for call in tool_calls if call.tool_name == scoped_tool
+                    ][:1]
                     if not tool_calls:
                         yield {
                             "type": "text",

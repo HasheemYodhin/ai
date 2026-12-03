@@ -17,7 +17,9 @@ def client(tmp_path):
     return TestClient(app)
 
 
-@pytest.mark.parametrize("path", ["/", "/c/abc-123", "/agents", "/connectors/", "/index.html"])
+@pytest.mark.parametrize(
+    "path", ["/", "/c/abc-123", "/agents", "/connectors/", "/index.html"]
+)
 def test_app_routes_serve_index(client, path):
     response = client.get(path)
     assert response.status_code == 200

@@ -37,13 +37,17 @@ def test_local_stream_emits_fast_reply_without_waiting_for_heartbeat(monkeypatch
     asyncio.run(check())
 
 
-def test_stopping_local_stream_cancels_the_task_before_reply_is_complete(tmp_path, monkeypatch):
+def test_stopping_local_stream_cancels_the_task_before_reply_is_complete(
+    tmp_path, monkeypatch
+):
     from dabba.api.chat_endpoints import _handle_streaming_chat
     from dabba.api.openai_compat import ChatCompletionRequest
     from dabba.platform.core import PlatformStore
     from dabba.platform.services import TaskOrchestrator
 
-    monkeypatch.setattr("dabba.api.chat_endpoints._generate_response", lambda *_: "A long reply")
+    monkeypatch.setattr(
+        "dabba.api.chat_endpoints._generate_response", lambda *_: "A long reply"
+    )
     tasks = TaskOrchestrator(PlatformStore(tmp_path / "platform.db"))
     task_id = tasks.create("chat", {})["id"]
 
@@ -59,7 +63,9 @@ def test_stopping_local_stream_cancels_the_task_before_reply_is_complete(tmp_pat
     asyncio.run(check())
 
 
-def test_scheduled_skill_preview_uses_selected_model_and_schedule_timezone(tmp_path, monkeypatch):
+def test_scheduled_skill_preview_uses_selected_model_and_schedule_timezone(
+    tmp_path, monkeypatch
+):
     import dabba.platform.core as platform_core
     from dabba.platform.services import IdentityService
 
@@ -71,7 +77,9 @@ def test_scheduled_skill_preview_uses_selected_model_and_schedule_timezone(tmp_p
     headers = {"Authorization": f"Bearer {token}"}
     generate = Mock(return_value="Preview result")
     monkeypatch.setattr("dabba.api.chat_endpoints._generate_response", generate)
-    before_monday = int(datetime.fromisoformat('2026-12-07T02:00:00+00:00').timestamp() * 1000)
+    before_monday = int(
+        datetime.fromisoformat("2026-12-07T02:00:00+00:00").timestamp() * 1000
+    )
     monkeypatch.setattr("dabba.api.platform_endpoints.utc_ms", lambda: before_monday)
     monkeypatch.setattr("dabba.platform.services.utc_ms", lambda: before_monday)
 
@@ -98,24 +106,33 @@ def test_scheduled_skill_preview_uses_selected_model_and_schedule_timezone(tmp_p
     assert client.get(path, headers=headers).json() == {"schedules": []}
 
     timing = client.post(f"{path}/next-run", headers=headers, json=draft).json()
-    expected = datetime.fromisoformat('2026-12-07T09:00:00+05:30')
+    expected = datetime.fromisoformat("2026-12-07T09:00:00+05:30")
     assert timing == {"nextRunAt": int(expected.timestamp() * 1000)}
     created = client.post(path, headers=headers, json=draft)
     assert created.status_code == 201
     assert created.json()["nextRunAt"] == timing["nextRunAt"]
-    assert client.post(
-        f"{path}/next-run", headers=headers, json={**draft, "timeZone": "Invalid/Zone"}
-    ).status_code == 400
+    assert (
+        client.post(
+            f"{path}/next-run",
+            headers=headers,
+            json={**draft, "timeZone": "Invalid/Zone"},
+        ).status_code
+        == 400
+    )
 
 
-def test_model_catalog_uses_verified_health_and_deployment_preference(tmp_path, monkeypatch):
+def test_model_catalog_uses_verified_health_and_deployment_preference(
+    tmp_path, monkeypatch
+):
     import dabba.platform.core as platform_core
     from dabba.platform.services import IdentityService
     from dabba.providers.nvidia_provider import MODELS
 
     monkeypatch.setenv("DABBA_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(platform_core, "_default_store", None)
-    monkeypatch.setattr(IdentityService, "authenticate", lambda *_: {"id": "test", "role": "admin"})
+    monkeypatch.setattr(
+        IdentityService, "authenticate", lambda *_: {"id": "test", "role": "admin"}
+    )
     bolt = next(model for model in MODELS if "bolt-e4b" in model.id)
     lightning = next(model for model in MODELS if "lightning" in model.id)
     registry = Mock()
@@ -124,9 +141,19 @@ def test_model_catalog_uses_verified_health_and_deployment_preference(tmp_path, 
     registry.provider_name.return_value = "nvidia"
     registry.catalog_fallbacks.return_value = []
     now = int(datetime.now().timestamp() * 1000)
-    health = [{"provider": "nvidia", "model": lightning.id, "state": "healthy", "updatedAt": now}]
+    health = [
+        {
+            "provider": "nvidia",
+            "model": lightning.id,
+            "state": "healthy",
+            "updatedAt": now,
+        }
+    ]
     registry.gateway.health.return_value = health
-    proxy = SimpleNamespace(_get_provider_registry=lambda: registry, cli_config=SimpleNamespace(default_model="dabba"))
+    proxy = SimpleNamespace(
+        _get_provider_registry=lambda: registry,
+        cli_config=SimpleNamespace(default_model="dabba"),
+    )
     monkeypatch.setattr("dabba.api.agent_endpoints._get_agent_proxy", lambda: proxy)
     monkeypatch.setenv("DABBA_WORKSPACE_DEFAULT_MODEL", bolt.id)
     client = TestClient(create_app(model_engine=Mock()))
@@ -135,9 +162,19 @@ def test_model_catalog_uses_verified_health_and_deployment_preference(tmp_path, 
 
     catalog = client.get(path, headers=headers).json()
     assert catalog["defaultModel"] == bolt.id
-    assert [model["readiness"] for model in catalog["models"]] == ["configured", "ready"]
+    assert [model["readiness"] for model in catalog["models"]] == [
+        "configured",
+        "ready",
+    ]
 
-    health.append({"provider": "nvidia", "model": bolt.id, "state": "open", "blockedUntil": now + 60_000})
+    health.append(
+        {
+            "provider": "nvidia",
+            "model": bolt.id,
+            "state": "open",
+            "blockedUntil": now + 60_000,
+        }
+    )
     catalog = client.get(path, headers=headers).json()
     assert catalog["defaultModel"] == lightning.id
     assert catalog["models"][0]["readiness"] == "temporarily_unavailable"
@@ -491,11 +528,16 @@ class TestFastAPIApp:
         client = TestClient(app)
         import re
 
-        for route in app.routes:
-            if not route.path.startswith("/v1/") or route.path in public_paths:
+        # Newer FastAPI versions retain included routers as nested entries in
+        # app.routes. OpenAPI provides the resolved HTTP routes.
+        paths = app.openapi()["paths"]
+        assert "/v1/platform/admin/overview" in paths
+        methods = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+        for template, operations in paths.items():
+            if not template.startswith("/v1/") or template in public_paths:
                 continue
-            path = re.sub(r"\{[^}]+\}", "test-id", route.path)
-            for method in route.methods:
+            path = re.sub(r"\{[^}]+\}", "test-id", template)
+            for method in methods.intersection(operations):
                 assert client.request(method, path).status_code == 401, (method, path)
 
     def test_agent_processes_requires_admin(self, monkeypatch):

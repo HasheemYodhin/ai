@@ -1,0 +1,2 @@
+# Historical Docker smoke test used a literal invalid session fixture.
+a85235b8a3448891d4597cfe371c4d23f06d3ed2:.github/workflows/platform-ci.yml:curl-auth-header:334

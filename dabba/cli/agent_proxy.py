@@ -146,7 +146,11 @@ class AgentProxy:
             try:
                 from dabba.agent.mcp_client import register_mcp_tools
 
-                summary = self.mcp_manager.connect() if self._owns_mcp_manager else {"connected": [], "failed": {}}
+                summary = (
+                    self.mcp_manager.connect()
+                    if self._owns_mcp_manager
+                    else {"connected": [], "failed": {}}
+                )
                 added = register_mcp_tools(self.registry, self.mcp_manager)
                 if summary["connected"]:
                     _get_logger().info(

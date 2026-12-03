@@ -646,7 +646,11 @@ def test_cowork_task_center_cancellation_updates_run_and_allows_next_dispatch(st
     assert cowork.cancel_task(run["taskId"], user_id)["status"] == "cancelled"
     assert cowork.get(item["id"], user_id)["status"] == "in_progress"
     completed = cowork.execute(new_run["id"], user_id, lambda *_: "Report ready")
-    assert completed["status"] == cowork.tasks.get(new_run["taskId"])["status"] == "completed"
+    assert (
+        completed["status"]
+        == cowork.tasks.get(new_run["taskId"])["status"]
+        == "completed"
+    )
     assert cowork.cancel_task(new_run["taskId"], user_id)["status"] == "completed"
 
     def fail(*_):
@@ -654,7 +658,9 @@ def test_cowork_task_center_cancellation_updates_run_and_allows_next_dispatch(st
 
     failed_run = cowork.dispatch(item["id"], user_id)
     failed = cowork.execute(failed_run["id"], user_id, fail)
-    assert failed["status"] == cowork.tasks.get(failed_run["taskId"])["status"] == "failed"
+    assert (
+        failed["status"] == cowork.tasks.get(failed_run["taskId"])["status"] == "failed"
+    )
     assert failed["error"] == "Provider timed out"
 
 

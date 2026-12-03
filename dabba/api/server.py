@@ -637,21 +637,24 @@ class SPAStaticFiles(StaticFiles):
         return not path.startswith("v1/") and path != "v1" and "." not in last_segment
 
     async def get_response(self, path: str, scope):
+        # StaticFiles normalizes its lookup path with the host's separator.
+        # Route and header rules still need to match URL paths on Windows.
+        route = path.replace(os.sep, "/")
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
             # Newer Starlette raises for missing files instead of returning 404.
-            if exc.status_code != 404 or not self._is_app_route(path):
+            if exc.status_code != 404 or not self._is_app_route(route):
                 raise
             response = await super().get_response("index.html", scope)
-        if response.status_code == 404 and self._is_app_route(path):
+        if response.status_code == 404 and self._is_app_route(route):
             response = await super().get_response("index.html", scope)
-        if self._is_app_route(path) or path in {".", "index.html"}:
+        if self._is_app_route(route) or route in {".", "index.html"}:
             response.headers["Cache-Control"] = "no-cache"
-        if path.lstrip("/").startswith("share/"):
+        if route.lstrip("/").startswith("share/"):
             response.headers["X-Robots-Tag"] = "noindex"
             response.headers["Referrer-Policy"] = "no-referrer"
-        if path.strip("/") in {"admin", "admin/login"}:
+        if route.strip("/") in {"admin", "admin/login"}:
             response.headers["X-Robots-Tag"] = "noindex"
         return response
 
@@ -942,11 +945,11 @@ def create_app(
             request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
             start = time.perf_counter()
             path = scope["path"].rstrip("/")
-            monitor_request = (
-                path.startswith("/v1/") and path not in {
-                    "/v1/platform/admin/operations", "/v1/platform/admin/database", "/v1/platform/admin/health",
-                }
-            )
+            monitor_request = path.startswith("/v1/") and path not in {
+                "/v1/platform/admin/operations",
+                "/v1/platform/admin/database",
+                "/v1/platform/admin/health",
+            }
             response_started = False
 
             async def trace_response(message):
@@ -987,7 +990,9 @@ def create_app(
                     yield
                 except Exception:
                     if monitor_request and not response_started:
-                        runtime_monitor.record(500, (time.perf_counter() - start) * 1000)
+                        runtime_monitor.record(
+                            500, (time.perf_counter() - start) * 1000
+                        )
                     raise
 
             span = (

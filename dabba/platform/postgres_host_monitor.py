@@ -37,14 +37,19 @@ def postgres_host_snapshot() -> dict:
     try:
         url = httpx.URL(base)
         if (
-            url.scheme not in {"http", "https"} or not url.host or url.userinfo
-            or url.query or url.fragment or (token and url.scheme != "https")
+            url.scheme not in {"http", "https"}
+            or not url.host
+            or url.userinfo
+            or url.query
+            or url.fragment
+            or (token and url.scheme != "https")
         ):
             return {"status": "unavailable"}
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         with httpx.Client(timeout=2, trust_env=False, follow_redirects=False) as client:
             with client.stream(
-                "GET", base.rstrip("/") + "/api/v1/query",
+                "GET",
+                base.rstrip("/") + "/api/v1/query",
                 params={"query": query, "timeout": "1s", "lookback_delta": "2m"},
                 headers=headers,
             ) as response:
@@ -64,21 +69,36 @@ def postgres_host_snapshot() -> dict:
                 value = float(series["value"][1])
                 if math.isfinite(value):
                     values[key] = value
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, KeyError, IndexError, AttributeError):
+    except (
+        httpx.HTTPError,
+        httpx.InvalidURL,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        AttributeError,
+    ):
         return {"status": "unavailable"}
 
     metrics: dict = {}
     if "cpuPercent" in values:
         metrics["cpuPercent"] = round(max(0, min(100, values["cpuPercent"])), 1)
-    if 0 <= values.get("memoryAvailableBytes", -1) <= values.get("memoryTotalBytes", 0) and values.get("memoryTotalBytes", 0) > 0:
+    if (
+        0 <= values.get("memoryAvailableBytes", -1) <= values.get("memoryTotalBytes", 0)
+        and values.get("memoryTotalBytes", 0) > 0
+    ):
         metrics["memoryTotalBytes"] = int(values["memoryTotalBytes"])
-        metrics["memoryBytes"] = int(values["memoryTotalBytes"] - values["memoryAvailableBytes"])
+        metrics["memoryBytes"] = int(
+            values["memoryTotalBytes"] - values["memoryAvailableBytes"]
+        )
     total = values.get("diskTotalBytes", 0)
     free = values.get("diskFreeBytes", -1)
     unallocated = values.get("diskUnallocatedBytes", -1)
     if total > 0 and 0 <= free <= unallocated <= total:
         metrics["disk"] = {
-            "source": "postgres_prometheus", "totalBytes": int(total),
-            "usedBytes": int(total - unallocated), "freeBytes": int(free),
+            "source": "postgres_prometheus",
+            "totalBytes": int(total),
+            "usedBytes": int(total - unallocated),
+            "freeBytes": int(free),
         }
     return {"status": "available" if metrics else "unavailable", **metrics}

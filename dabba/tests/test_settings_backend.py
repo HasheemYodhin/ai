@@ -77,7 +77,9 @@ def test_agent_overrides_reset_on_the_next_turn():
     ],
 )
 @pytest.mark.parametrize("connector", [False, True])
-def test_agent_permission_modes_gate_mock_tool(monkeypatch, mode, approved, expected, connector):
+def test_agent_permission_modes_gate_mock_tool(
+    monkeypatch, mode, approved, expected, connector
+):
     calls = []
     tool = "mcp__fixture__write_item" if connector else "file_write"
     expected = approved if connector and mode != "deny" else expected
@@ -91,9 +93,16 @@ def test_agent_permission_modes_gate_mock_tool(monkeypatch, mode, approved, expe
     )
 
     async def stream(_prompt):
-        for call_id in (["fixture", "replayed"] if connector and approved else ["fixture"]):
-            yield {"type": "tool_call", "content": {"name": tool, "call_id": call_id, "arguments": {}}}
-            result = await registry._execute_async(ToolCall(tool_name=tool, call_id=call_id, arguments={}))
+        for call_id in (
+            ["fixture", "replayed"] if connector and approved else ["fixture"]
+        ):
+            yield {
+                "type": "tool_call",
+                "content": {"name": tool, "call_id": call_id, "arguments": {}},
+            }
+            result = await registry._execute_async(
+                ToolCall(tool_name=tool, call_id=call_id, arguments={})
+            )
             yield {"type": "tool_result", "content": result.to_dict()}
 
     loop = SimpleNamespace(
@@ -184,7 +193,16 @@ def test_mcp_status_keeps_discovery_separate_from_account_authentication(monkeyp
         ("npx", "stdio", ["-y", "@modelcontextprotocol/server-github"], {}),
         ("npx", "stdio", ["-y", "@modelcontextprotocol/server-slack"], {}),
         ("npx", "stdio", ["-y", "@modelcontextprotocol/server-gdrive"], {}),
-        ("npx", "stdio", ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/allowed/folder"], {}),
+        (
+            "npx",
+            "stdio",
+            [
+                "-y",
+                "@modelcontextprotocol/server-filesystem",
+                "/path/to/allowed/folder",
+            ],
+            {},
+        ),
         ("node", "stdio", [], {"invalid=value": ""}),
     ],
 )

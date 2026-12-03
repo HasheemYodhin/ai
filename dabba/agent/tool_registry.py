@@ -41,9 +41,9 @@ class _ToolList(list):
         return False
 
 
-tool_execution_policy: ContextVar[Optional[Callable[[str, str, Dict[str, Any]], bool]]] = ContextVar(
-    "tool_execution_policy", default=None
-)
+tool_execution_policy: ContextVar[
+    Optional[Callable[[str, str, Dict[str, Any]], bool]]
+] = ContextVar("tool_execution_policy", default=None)
 
 
 @dataclass

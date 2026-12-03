@@ -35,18 +35,31 @@ class RuntimeMonitor:
             interval = now - previous
             if interval >= 1:
                 cpu = time.process_time()
-                self._cpu_percent = round(max(0, cpu - cpu_previous) / interval * 100, 1)
+                self._cpu_percent = round(
+                    max(0, cpu - cpu_previous) / interval * 100, 1
+                )
                 self._cpu_sample = (now, cpu)
             cpu_percent = self._cpu_percent
-        sample = {"cpuPercent": cpu_percent, "memoryBytes": None, "threads": None, "disk": None}
+        sample = {
+            "cpuPercent": cpu_percent,
+            "memoryBytes": None,
+            "threads": None,
+            "disk": None,
+        }
         try:
             process = psutil.Process()
-            sample.update(memoryBytes=process.memory_info().rss, threads=process.num_threads())
+            sample.update(
+                memoryBytes=process.memory_info().rss, threads=process.num_threads()
+            )
         except (psutil.Error, OSError):
             pass
         try:
             disk = shutil.disk_usage(data_dir)
-            sample["disk"] = {"totalBytes": disk.total, "usedBytes": disk.used, "freeBytes": disk.free}
+            sample["disk"] = {
+                "totalBytes": disk.total,
+                "usedBytes": disk.used,
+                "freeBytes": disk.free,
+            }
         except OSError:
             pass
         return sample
@@ -56,7 +69,8 @@ class RuntimeMonitor:
             minute = int((time.monotonic() - self._start) // 60)
             if minute not in self._minutes:
                 self._minutes = {
-                    index: bucket for index, bucket in self._minutes.items()
+                    index: bucket
+                    for index, bucket in self._minutes.items()
                     if index > minute - WINDOW_MINUTES
                 }
                 self._minutes[minute] = _Minute()

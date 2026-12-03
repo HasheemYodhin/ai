@@ -81,7 +81,11 @@ class McpServerConfig:
 
 
 def _connector_args(command: str, args: List[str]) -> List[str]:
-    if command in {"npx", "npx.cmd"} and args[:2] == ["-y", "mcp-remote"] and len(args) > 2:
+    if (
+        command in {"npx", "npx.cmd"}
+        and args[:2] == ["-y", "mcp-remote"]
+        and len(args) > 2
+    ):
         args[2] = {
             "https://mcp.atlassian.com/v1/sse": "https://mcp.atlassian.com/v1/mcp",
             "https://mcp.linear.app/sse": "https://mcp.linear.app/mcp",
@@ -156,7 +160,9 @@ def save_mcp_config(
         }
     }
     # NamedTemporaryFile creates a private file on POSIX. Replace atomically.
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cfg_path.parent, delete=False) as handle:
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=cfg_path.parent, delete=False
+    ) as handle:
         temporary = Path(handle.name)
         try:
             json.dump(data, handle, indent=2)
@@ -276,13 +282,29 @@ class McpClientManager:
                     if kind == "connect":
                         configs, reconnect = payload
                         for name in list(self._connections):
-                            if name == reconnect or self._server_configs.get(name) != configs.get(name):
+                            if name == reconnect or self._server_configs.get(
+                                name
+                            ) != configs.get(name):
                                 await self._close_connection(name)
-                        self._failures = {name: stage for name, stage in self._failures.items() if name in configs}
-                        checks = await asyncio.gather(*(self._connect_one(cfg) for cfg in configs.values()))
+                        self._failures = {
+                            name: stage
+                            for name, stage in self._failures.items()
+                            if name in configs
+                        }
+                        checks = await asyncio.gather(
+                            *(self._connect_one(cfg) for cfg in configs.values())
+                        )
                         result = {
-                            "connected": [name for name, failure in zip(configs, checks) if failure is None],
-                            "failed": {name: failure for name, failure in zip(configs, checks) if failure is not None},
+                            "connected": [
+                                name
+                                for name, failure in zip(configs, checks)
+                                if failure is None
+                            ],
+                            "failed": {
+                                name: failure
+                                for name, failure in zip(configs, checks)
+                                if failure is not None
+                            },
                         }
                     elif kind == "call":
                         result = await self._do_call(payload)
@@ -291,7 +313,9 @@ class McpClientManager:
                         if session is None:
                             raise ValueError("Connector is not connected.")
                         try:
-                            result = await asyncio.wait_for(session.send_ping(), timeout=5)
+                            result = await asyncio.wait_for(
+                                session.send_ping(), timeout=5
+                            )
                         except Exception:
                             self._failures[payload] = "ping"
                             raise RuntimeError(MCP_STARTUP_ERRORS["ping"]) from None
@@ -355,7 +379,9 @@ class McpClientManager:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def _hold_session(self, config: McpServerConfig, ready: asyncio.Future) -> None:
+    async def _hold_session(
+        self, config: McpServerConfig, ready: asyncio.Future
+    ) -> None:
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
@@ -365,7 +391,11 @@ class McpClientManager:
                 # The child can emit credentials or upstream response bodies on stderr.
                 stderr = stack.enter_context(open(os.devnull, "w"))
                 command, args = config.command, config.args
-                if command in {"uvx", "uvx.exe"} and args[:1] == ["mcp-server-sqlite"] and shutil.which("mcp-server-sqlite"):
+                if (
+                    command in {"uvx", "uvx.exe"}
+                    and args[:1] == ["mcp-server-sqlite"]
+                    and shutil.which("mcp-server-sqlite")
+                ):
                     command, args = "mcp-server-sqlite", args[1:]
                 env = dict(config.env)
                 if connector_profile(config) == "linkedin":
@@ -373,8 +403,12 @@ class McpClientManager:
                     for key in ("DABBA_DATA_DIR", "XDG_CONFIG_HOME"):
                         if key in os.environ:
                             env.setdefault(key, os.environ[key])
-                params = StdioServerParameters(command=command, args=args, env=env or None)
-                read, write = await stack.enter_async_context(stdio_client(params, errlog=stderr))
+                params = StdioServerParameters(
+                    command=command, args=args, env=env or None
+                )
+                read, write = await stack.enter_async_context(
+                    stdio_client(params, errlog=stderr)
+                )
                 stage = "initialize"
                 session = await stack.enter_async_context(ClientSession(read, write))
                 await asyncio.wait_for(session.initialize(), timeout=10)
@@ -385,7 +419,10 @@ class McpClientManager:
         finally:
             if not ready.done():
                 ready.set_result((None, stage))
-            if self._connections.get(config.name) is asyncio.current_task() and config.name in self._sessions:
+            if (
+                self._connections.get(config.name) is asyncio.current_task()
+                and config.name in self._sessions
+            ):
                 self._sessions.pop(config.name, None)
                 self._failures[config.name] = "ping"
 
@@ -400,25 +437,36 @@ class McpClientManager:
             if session is None:
                 await self._close_connection(name)
                 ready = asyncio.get_running_loop().create_future()
-                self._connections[name] = asyncio.create_task(self._hold_session(cfg, ready))
+                self._connections[name] = asyncio.create_task(
+                    self._hold_session(cfg, ready)
+                )
                 self._server_configs[name] = cfg
-                session, failed_stage = await asyncio.wait_for(asyncio.shield(ready), timeout=22)
+                session, failed_stage = await asyncio.wait_for(
+                    asyncio.shield(ready), timeout=22
+                )
                 if failed_stage:
                     stage = failed_stage
                     raise RuntimeError("MCP startup failed")
                 self._sessions[name] = session
             stage = "discovery"
-            tools_result = await asyncio.wait_for(session.list_tools(), timeout=MCP_DISCOVERY_TIMEOUT_SECONDS)
+            tools_result = await asyncio.wait_for(
+                session.list_tools(), timeout=MCP_DISCOVERY_TIMEOUT_SECONDS
+            )
             for tool in tools_result.tools:
                 self._connected_tools[mcp_tool_id(name, tool.name)] = {
                     "server": name,
                     "tool": tool.name,
-                    "effect": tool_effect(cfg, tool.name, getattr(tool, "annotations", None)),
+                    "effect": tool_effect(
+                        cfg, tool.name, getattr(tool, "annotations", None)
+                    ),
                     "description": tool.description or "",
                     "input_schema": tool.inputSchema or {},
                 }
             self._failures.pop(name, None)
-            logger.info("MCP initialization and discovery completed with %d tools", len(tools_result.tools))
+            logger.info(
+                "MCP initialization and discovery completed with %d tools",
+                len(tools_result.tools),
+            )
             return None
         except Exception:
             if name not in self._sessions:
@@ -463,15 +511,27 @@ class McpClientManager:
         if session is None:
             raise RuntimeError(f"MCP server '{info['server']}' is not connected")
         try:
-            result = await asyncio.wait_for(session.call_tool(info["tool"], arguments), timeout=MCP_CALL_TIMEOUT_SECONDS - 2)
+            result = await asyncio.wait_for(
+                session.call_tool(info["tool"], arguments),
+                timeout=MCP_CALL_TIMEOUT_SECONDS - 2,
+            )
             output = self._format_call_result(result)
         except Exception as exc:
-            if re.search(r'(?i)\b(401|403|unauthorized|forbidden|authentication_required|bad credentials)\b', str(exc)):
+            if re.search(
+                r"(?i)\b(401|403|unauthorized|forbidden|authentication_required|bad credentials)\b",
+                str(exc),
+            ):
                 self._verified[info["server"]] = "rejected"
                 raise RuntimeError(MCP_STARTUP_ERRORS["authentication"]) from None
-            raise RuntimeError("The connector tool did not complete successfully. Check the target and access before trying again.") from None
+            raise RuntimeError(
+                "The connector tool did not complete successfully. Check the target and access before trying again."
+            ) from None
         cfg = self._server_configs[info["server"]]
-        return redact_connector_text(output, cfg.env.values()) if isinstance(output, str) else output
+        return (
+            redact_connector_text(output, cfg.env.values())
+            if isinstance(output, str)
+            else output
+        )
 
     @staticmethod
     def _format_call_result(result: Any) -> Any:
@@ -536,7 +596,7 @@ def mcp_tool_id(connector: str, tool: str) -> str:
         if cleaned == value and len(value) <= limit:
             return value
         digest = hashlib.sha256(value.encode()).hexdigest()[:8]
-        return f"{cleaned[:limit - 9]}-{digest}"
+        return f"{cleaned[: limit - 9]}-{digest}"
 
     return f"mcp__{segment(connector, 23)}__{segment(tool, 33)}"
 
@@ -545,7 +605,11 @@ def redact_connector_text(value: str, configured_values=()) -> str:
     for configured in configured_values:
         if configured and len(configured) >= 4:
             value = value.replace(configured, "[redacted]")
-    return re.sub(r"(?i)\b(?:bearer\s+|github_pat_|gh[pousr]_|xox[baprs]-|secret_|ntn_)[\w.-]{5,}", "[redacted]", value)
+    return re.sub(
+        r"(?i)\b(?:bearer\s+|github_pat_|gh[pousr]_|xox[baprs]-|secret_|ntn_)[\w.-]{5,}",
+        "[redacted]",
+        value,
+    )
 
 
 _MCP_EXCLUSION = re.compile(
@@ -553,8 +617,12 @@ _MCP_EXCLUSION = re.compile(
     re.IGNORECASE,
 )
 _MCP_REFERENCE = re.compile(r"\bmcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+\b", re.IGNORECASE)
-_MCP_POSITIVE = re.compile(r"\b(?:use|using|call|run|invoke|execute|with|only|exclusively)\b", re.IGNORECASE)
-_MCP_NEGATIVE = re.compile(r"\b(?:do not|don['’]t|never|not|without|avoid|exclude|no)\b", re.IGNORECASE)
+_MCP_POSITIVE = re.compile(
+    r"\b(?:use|using|call|run|invoke|execute|with|only|exclusively)\b", re.IGNORECASE
+)
+_MCP_NEGATIVE = re.compile(
+    r"\b(?:do not|don['’]t|never|not|without|avoid|exclude|no)\b", re.IGNORECASE
+)
 
 
 def exclusive_mcp_tool(prompt: str, tools: Dict[str, Dict[str, Any]]) -> Optional[str]:
@@ -565,7 +633,7 @@ def exclusive_mcp_tool(prompt: str, tools: Dict[str, Dict[str, Any]]) -> Optiona
     candidates: set[str] = set()
     known = {name.casefold(): name for name in tools}
     for match in refs:
-        clause = re.split(r"[,.;!?\n]", prompt[:match.start()])[-1]
+        clause = re.split(r"[,.;!?\n]", prompt[: match.start()])[-1]
         if _MCP_POSITIVE.search(clause) and not _MCP_NEGATIVE.search(clause):
             value = match.group()
             candidates.add(known.get(value.casefold(), value))
@@ -575,11 +643,15 @@ def exclusive_mcp_tool(prompt: str, tools: Dict[str, Dict[str, Any]]) -> Optiona
     alias_referenced = False
     for clause in re.split(r"[,.;!?\n]", prompt):
         for name, info in tools.items():
-            if not re.search(rf"(?<!\w){re.escape(info['server'])}(?!\w)", clause, re.IGNORECASE):
+            if not re.search(
+                rf"(?<!\w){re.escape(info['server'])}(?!\w)", clause, re.IGNORECASE
+            ):
                 continue
-            for match in re.finditer(rf"(?<!\w){re.escape(info['tool'])}(?!\w)", clause, re.IGNORECASE):
+            for match in re.finditer(
+                rf"(?<!\w){re.escape(info['tool'])}(?!\w)", clause, re.IGNORECASE
+            ):
                 alias_referenced = True
-                before = clause[:match.start()]
+                before = clause[: match.start()]
                 if _MCP_POSITIVE.search(before) and not _MCP_NEGATIVE.search(before):
                     candidates.add(name)
     if alias_referenced:
@@ -588,7 +660,9 @@ def exclusive_mcp_tool(prompt: str, tools: Dict[str, Dict[str, Any]]) -> Optiona
 
 
 def _invocation_fingerprint(name: str, arguments: Dict[str, Any]) -> str:
-    encoded = json.dumps([name, arguments], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    encoded = json.dumps(
+        [name, arguments], sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
@@ -619,17 +693,44 @@ class McpInvocationApprovals:
         self._grants.clear()
 
 
-def connector_action(name: str, arguments: Any, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def connector_action(
+    name: str, arguments: Any, metadata: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     """Produce a safe approval target and a stable fingerprint for retries."""
     _, connector, tool = name.split("__", 2)
     if metadata:
         connector, tool = metadata["server"], metadata["tool"]
     args = arguments if isinstance(arguments, dict) else {}
     target = {}
-    for key in ("owner", "repo", "repository", "branch", "path", "channel", "channel_id", "project", "project_id", "issue_number", "pull_number", "database", "table", "destination", "page_id", "record_id", "recipient", "bucket"):
+    for key in (
+        "owner",
+        "repo",
+        "repository",
+        "branch",
+        "path",
+        "channel",
+        "channel_id",
+        "project",
+        "project_id",
+        "issue_number",
+        "pull_number",
+        "database",
+        "table",
+        "destination",
+        "page_id",
+        "record_id",
+        "recipient",
+        "bucket",
+    ):
         value = args.get(key)
-        if isinstance(value, (str, int)) and re.fullmatch(r"[\w./:@-]{1,160}", str(value)) and "://" not in str(value):
-            target[key] = redact_connector_text(value) if isinstance(value, str) else value
+        if (
+            isinstance(value, (str, int))
+            and re.fullmatch(r"[\w./:@-]{1,160}", str(value))
+            and "://" not in str(value)
+        ):
+            target[key] = (
+                redact_connector_text(value) if isinstance(value, str) else value
+            )
     fingerprint = _invocation_fingerprint(name, args)
     # Show every argument name, but only expose recognized, bounded target values.
     # In particular, repository search needs its query visible to the approver.
@@ -638,23 +739,47 @@ def connector_action(name: str, arguments: Any, metadata: Optional[Dict[str, Any
         safe_key = redact_connector_text(key)[:80]
         if key in target:
             preview[safe_key] = target[key]
-        elif key == "query" and tool == "search_repositories" and isinstance(args[key], str):
+        elif (
+            key == "query"
+            and tool == "search_repositories"
+            and isinstance(args[key], str)
+        ):
             query = redact_connector_text(args[key])
-            query = re.sub(r"(?i)\b(?:authorization|token|password|secret|api[_-]?key)\s*[:=]\s*\S+", "[redacted]", query)
+            query = re.sub(
+                r"(?i)\b(?:authorization|token|password|secret|api[_-]?key)\s*[:=]\s*\S+",
+                "[redacted]",
+                query,
+            )
             preview[safe_key] = " ".join(query.split())[:240]
         elif key in {"page", "perPage"} and type(args[key]) is int:
             preview[safe_key] = args[key]
         else:
             preview[safe_key] = "[hidden]"
-    return {"connector": connector, "tool": tool, "effect": (metadata or {}).get("effect", "unknown"), "target": target, "arguments": preview, "fingerprint": fingerprint}
+    return {
+        "connector": connector,
+        "tool": tool,
+        "effect": (metadata or {}).get("effect", "unknown"),
+        "target": target,
+        "arguments": preview,
+        "fingerprint": fingerprint,
+    }
 
 
 def connector_profile(config: McpServerConfig) -> Optional[str]:
-    if config.command in {"npx", "npx.cmd"} and config.args == ["-y", "@modelcontextprotocol/server-github"]:
+    if config.command in {"npx", "npx.cmd"} and config.args == [
+        "-y",
+        "@modelcontextprotocol/server-github",
+    ]:
         return "github"
-    if config.command in {"python", "python3"} and config.args == ["-m", "dabba.scripts.linkedin_mcp"]:
+    if config.command in {"python", "python3"} and config.args == [
+        "-m",
+        "dabba.scripts.linkedin_mcp",
+    ]:
         return "linkedin"
-    if config.command in {"npx", "npx.cmd"} and config.args[:2] == ["-y", "@modelcontextprotocol/server-filesystem"]:
+    if config.command in {"npx", "npx.cmd"} and config.args[:2] == [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+    ]:
         return "filesystem"
     return None
 
@@ -662,19 +787,46 @@ def connector_profile(config: McpServerConfig) -> Optional[str]:
 def tool_effect(config: McpServerConfig, tool: str, annotations=None) -> str:
     profile = connector_profile(config)
     if config.command == "mcp-server-sqlite" or (
-        config.command in {"uvx", "uvx.exe"} and config.args[:1] == ["mcp-server-sqlite"]
+        config.command in {"uvx", "uvx.exe"}
+        and config.args[:1] == ["mcp-server-sqlite"]
     ):
         profile = "sqlite"
-    if config.command in {"npx", "npx.cmd"} and config.args[:2] == ["-y", "@modelcontextprotocol/server-slack"]:
+    if config.command in {"npx", "npx.cmd"} and config.args[:2] == [
+        "-y",
+        "@modelcontextprotocol/server-slack",
+    ]:
         profile = "slack"
-    if config.command in {"npx", "npx.cmd"} and config.args[:2] == ["-y", "@notionhq/notion-mcp-server"]:
+    if config.command in {"npx", "npx.cmd"} and config.args[:2] == [
+        "-y",
+        "@notionhq/notion-mcp-server",
+    ]:
         profile = "notion"
     if tool in {
-        "github": {"get_file_contents", "list_issues", "list_commits", "get_issue", "search_repositories"},
-        "linkedin": {"check_linkedin_connection", "get_linkedin_profile", "search_linkedin"},
-        "filesystem": {"list_allowed_directories", "list_directory", "read_file", "read_text_file", "get_file_info"},
+        "github": {
+            "get_file_contents",
+            "list_issues",
+            "list_commits",
+            "get_issue",
+            "search_repositories",
+        },
+        "linkedin": {
+            "check_linkedin_connection",
+            "get_linkedin_profile",
+            "search_linkedin",
+        },
+        "filesystem": {
+            "list_allowed_directories",
+            "list_directory",
+            "read_file",
+            "read_text_file",
+            "get_file_info",
+        },
         "sqlite": {"read_query", "list_tables", "describe_table"},
-        "slack": {"slack_list_channels", "slack_get_channel_history", "slack_get_thread_replies"},
+        "slack": {
+            "slack_list_channels",
+            "slack_get_channel_history",
+            "slack_get_thread_replies",
+        },
         "notion": {"API-post-search", "API-retrieve-a-page"},
     }.get(profile, set()):
         return "read"

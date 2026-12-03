@@ -137,31 +137,73 @@ MCP_CREDENTIAL_FIELDS = {
 
 
 def _mcp_package(command: str, args: List[str]) -> Optional[str]:
-    return args[1] if command in {"npx", "npx.cmd"} and len(args) > 1 and args[0] == "-y" else None
+    return (
+        args[1]
+        if command in {"npx", "npx.cmd"} and len(args) > 1 and args[0] == "-y"
+        else None
+    )
 
 
 def _validate_mcp_config(name, command, transport, args, env):
     if transport != "stdio":
-        raise HTTPException(422, "Choose a stdio command. Remote endpoints require a configured stdio bridge.")
+        raise HTTPException(
+            422,
+            "Choose a stdio command. Remote endpoints require a configured stdio bridge.",
+        )
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,119}", name) or "__" in name:
-        raise HTTPException(422, "Use a connector name with letters, numbers, spaces, dots, underscores or hyphens.")
+        raise HTTPException(
+            422,
+            "Use a connector name with letters, numbers, spaces, dots, underscores or hyphens.",
+        )
     if not command or "://" in command or any(c in command for c in "\r\n\x00"):
-        raise HTTPException(422, "Enter a local executable and put its options in Arguments.")
+        raise HTTPException(
+            422, "Enter a local executable and put its options in Arguments."
+        )
     if any("\x00" in arg for arg in args) or any(
-        not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or "\x00" in value for key, value in env.items()
+        not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or "\x00" in value
+        for key, value in env.items()
     ):
         raise HTTPException(422, "Check the arguments and environment variable names.")
     package = _mcp_package(command, args)
-    missing = [key for key in MCP_CREDENTIAL_FIELDS.get(package, ()) if not env.get(key, "").strip()]
+    missing = [
+        key
+        for key in MCP_CREDENTIAL_FIELDS.get(package, ())
+        if not env.get(key, "").strip()
+    ]
     if missing:
-        raise HTTPException(422, "Fill in the required connector fields: " + ", ".join(missing))
-    if package in {"@modelcontextprotocol/server-filesystem", "@modelcontextprotocol/server-postgres", "mcp-remote"} and len(args) < 3:
-        raise HTTPException(422, "Add the required folder, database address or bridge endpoint to Arguments.")
-    if command == "mcp-server-sqlite" or (command in {"uvx", "uvx.exe"} and args[:1] == ["mcp-server-sqlite"]):
+        raise HTTPException(
+            422, "Fill in the required connector fields: " + ", ".join(missing)
+        )
+    if (
+        package
+        in {
+            "@modelcontextprotocol/server-filesystem",
+            "@modelcontextprotocol/server-postgres",
+            "mcp-remote",
+        }
+        and len(args) < 3
+    ):
+        raise HTTPException(
+            422,
+            "Add the required folder, database address or bridge endpoint to Arguments.",
+        )
+    if command == "mcp-server-sqlite" or (
+        command in {"uvx", "uvx.exe"} and args[:1] == ["mcp-server-sqlite"]
+    ):
         if "--db-path" not in args or args.index("--db-path") == len(args) - 1:
-            raise HTTPException(422, "Add --db-path followed by the SQLite database path.")
-    if any(arg.startswith("/path/to/") or arg == "postgresql://localhost/mydb" or "YOUR_PROJECT_REF" in arg for arg in args):
-        raise HTTPException(422, "Replace the example argument with your actual server path or connection string.")
+            raise HTTPException(
+                422, "Add --db-path followed by the SQLite database path."
+            )
+    if any(
+        arg.startswith("/path/to/")
+        or arg == "postgresql://localhost/mydb"
+        or "YOUR_PROJECT_REF" in arg
+        for arg in args
+    ):
+        raise HTTPException(
+            422,
+            "Replace the example argument with your actual server path or connection string.",
+        )
 
 
 # Tools that pause for approval in "ask" mode — must match the real registered
@@ -511,22 +553,40 @@ def create_agent_router() -> APIRouter:
             await asyncio.to_thread(_get_agent_proxy()._get_registry)
         if proxy_key:
             proxy.cli_config.api_keys = _get_agent_proxy().cli_config.api_keys.copy()
-        from dabba.agent.mcp_client import McpInvocationApprovals, connector_action, exclusive_mcp_tool
+        from dabba.agent.mcp_client import (
+            McpInvocationApprovals,
+            connector_action,
+            exclusive_mcp_tool,
+        )
 
         manager = getattr(proxy, "mcp_manager", None)
         connector_tools = manager.list_tools() if manager else {}
         requested = exclusive_mcp_tool(req.message, connector_tools)
         selected = req.allowed_tools or []
-        scoped_tool = requested or (selected[0] if len(selected) == 1 and selected[0].startswith("mcp__") else None)
+        scoped_tool = requested or (
+            selected[0]
+            if len(selected) == 1 and selected[0].startswith("mcp__")
+            else None
+        )
         if requested == "" or (req.require_mcp_scope and not scoped_tool):
-            return _text_stream("Choose one specific MCP tool for this lookup. No tools were dispatched.")
+            return _text_stream(
+                "Choose one specific MCP tool for this lookup. No tools were dispatched."
+            )
         if scoped_tool:
-            if (selected and scoped_tool not in selected) or scoped_tool not in connector_tools:
-                return _text_stream("The requested MCP tool is unavailable in this turn’s scope. Check the connector and try again.")
-            req = req.model_copy(update={
-                "allowed_tools": [scoped_tool], "research": False,
-                "require_plan_approval": False, "use_tool_search": False,
-            })
+            if (
+                selected and scoped_tool not in selected
+            ) or scoped_tool not in connector_tools:
+                return _text_stream(
+                    "The requested MCP tool is unavailable in this turn’s scope. Check the connector and try again."
+                )
+            req = req.model_copy(
+                update={
+                    "allowed_tools": [scoped_tool],
+                    "research": False,
+                    "require_plan_approval": False,
+                    "use_tool_search": False,
+                }
+            )
         approved_calls = set()
         connector_grants = McpInvocationApprovals()
         connector_attempts: set[str] = set()
@@ -542,7 +602,8 @@ def create_agent_router() -> APIRouter:
                     if scoped_tool and scoped_dispatched:
                         return False
                     if req.permission_mode == "deny" and (
-                        not manager or manager.list_tools().get(name, {}).get("effect") != "read"
+                        not manager
+                        or manager.list_tools().get(name, {}).get("effect") != "read"
                     ):
                         return False
                     allowed = connector_grants.consume(name, call_id, arguments)
@@ -1246,12 +1307,16 @@ def create_agent_router() -> APIRouter:
                             scoped_proposed = True
                         steps += 1
 
-                        connector_call = tool_name.startswith("mcp__") and tool_name.count("__") >= 2
+                        connector_call = (
+                            tool_name.startswith("mcp__") and tool_name.count("__") >= 2
+                        )
                         fingerprint = None
                         reviewed_read = False
                         if connector_call:
                             metadata = connector_tools.get(tool_name)
-                            action = connector_action(tool_name, content.get("arguments"), metadata)
+                            action = connector_action(
+                                tool_name, content.get("arguments"), metadata
+                            )
                             fingerprint = action.pop("fingerprint")
                             reviewed_read = action["effect"] == "read"
                             content = {**content, "arguments": action}
@@ -1263,17 +1328,30 @@ def create_agent_router() -> APIRouter:
                         if not client_gone:
                             yield f"data: {json.dumps(chunk)}\n\n"
 
-                        scoped_read_exception = scoped_tool == tool_name and reviewed_read
-                        if scoped_tool and req.permission_mode == "deny" and not scoped_read_exception:
+                        scoped_read_exception = (
+                            scoped_tool == tool_name and reviewed_read
+                        )
+                        if (
+                            scoped_tool
+                            and req.permission_mode == "deny"
+                            and not scoped_read_exception
+                        ):
                             yield f"data: {json.dumps({'type': 'tool_denied', 'content': {'call_id': call_id, 'name': tool_name}})}\n\n"
                             yield f"data: {json.dumps({'type': 'text', 'content': 'Deny permits a one-time exception for reviewed connector reads. This tool is a write or its effects are unknown.'})}\n\n"
                             break
                         can_request_approval = (
                             req.permission_mode == "ask"
-                            or (connector_call and req.permission_mode in {"allow", "auto"})
+                            or (
+                                connector_call
+                                and req.permission_mode in {"allow", "auto"}
+                            )
                             or scoped_read_exception
                         )
-                        if can_request_approval and _requires_approval(tool_name) and call_id:
+                        if (
+                            can_request_approval
+                            and _requires_approval(tool_name)
+                            and call_id
+                        ):
                             # Genuinely pause here — the underlying async generator has not
                             # advanced past this yield, so AgentLoop._execute_tool_calls has
                             # NOT run yet. Nothing executes until this future resolves.
@@ -1295,7 +1373,9 @@ def create_agent_router() -> APIRouter:
 
                             if approved:
                                 if connector_call and fingerprint:
-                                    connector_grants.grant(tool_name, call_id, fingerprint)
+                                    connector_grants.grant(
+                                        tool_name, call_id, fingerprint
+                                    )
                                     if not reviewed_read:
                                         connector_attempts.add(fingerprint)
                                 else:
@@ -1309,16 +1389,22 @@ def create_agent_router() -> APIRouter:
                         continue  # tool_call line already yielded above
 
                     if ctype == "tool_result" and scoped_tool:
-                        if scoped_result_reported or (chunk.get("content") or {}).get("tool") != scoped_tool:
+                        if (
+                            scoped_result_reported
+                            or (chunk.get("content") or {}).get("tool") != scoped_tool
+                        ):
                             continue
                         scoped_result_reported = True
                         if not scoped_dispatched:
-                            chunk = {**chunk, "content": {
-                                **chunk["content"],
-                                "success": False,
-                                "output": None,
-                                "error": "The invocation did not match the one-time approval. Review the arguments in a new lookup.",
-                            }}
+                            chunk = {
+                                **chunk,
+                                "content": {
+                                    **chunk["content"],
+                                    "success": False,
+                                    "output": None,
+                                    "error": "The invocation did not match the one-time approval. Review the arguments in a new lookup.",
+                                },
+                            }
                     if not client_gone:
                         yield f"data: {json.dumps(chunk)}\n\n"
 
@@ -1436,7 +1522,11 @@ def create_agent_router() -> APIRouter:
         preferred = os.getenv("DABBA_WORKSPACE_DEFAULT_MODEL")
         verified = [m["id"] for m in models if m["readiness"] == "ready"]
         default = next(
-            (m["id"] for m in models if m["id"] == preferred and m["readiness"] in {"ready", "configured"}),
+            (
+                m["id"]
+                for m in models
+                if m["id"] == preferred and m["readiness"] in {"ready", "configured"}
+            ),
             None,
         )
         if default is None and proxy.cli_config.default_model in verified:
@@ -1573,14 +1663,26 @@ def create_agent_router() -> APIRouter:
     async def mcp_status():
         """Every server in mcp_servers.json plus its live connection state — for the extension's MCP panel."""
         proxy = _get_agent_proxy()
-        if not getattr(proxy, "_discovered_tools", True) and not getattr(proxy, "_mcp_startup", None):
-            proxy._mcp_startup = asyncio.create_task(asyncio.to_thread(proxy._get_registry))
-        from dabba.agent.mcp_client import MCP_STARTUP_ERRORS, connector_profile, load_mcp_config
+        if not getattr(proxy, "_discovered_tools", True) and not getattr(
+            proxy, "_mcp_startup", None
+        ):
+            proxy._mcp_startup = asyncio.create_task(
+                asyncio.to_thread(proxy._get_registry)
+            )
+        from dabba.agent.mcp_client import (
+            MCP_STARTUP_ERRORS,
+            connector_profile,
+            load_mcp_config,
+        )
 
         configured = load_mcp_config()
         live = proxy.mcp_manager.status()
         servers = []
-        tool_details = proxy.mcp_manager.list_tools() if hasattr(proxy.mcp_manager, "list_tools") else {}
+        tool_details = (
+            proxy.mcp_manager.list_tools()
+            if hasattr(proxy.mcp_manager, "list_tools")
+            else {}
+        )
         checked_at = int(time.time() * 1000)
         for name, cfg in configured.items():
             initialized = name in live["servers"]
@@ -1588,7 +1690,9 @@ def create_agent_router() -> APIRouter:
             running = initialized and failure != "ping"
             tools = live["tools_by_server"].get(name, [])
             profile = connector_profile(cfg)
-            credential_fields = MCP_CREDENTIAL_FIELDS.get(_mcp_package(cfg.command, cfg.args), ())
+            credential_fields = MCP_CREDENTIAL_FIELDS.get(
+                _mcp_package(cfg.command, cfg.args), ()
+            )
             if profile == "linkedin":
                 credential_fields = ("LINKEDIN_ACCESS_TOKEN",)
             verification = live.get("verification", {}).get(name)
@@ -1596,14 +1700,18 @@ def create_agent_router() -> APIRouter:
             if verification == "rejected" and not starting:
                 failure = "authentication"
             credential_configured = bool(
-                credential_fields and all(cfg.env.get(key, "").strip() for key in credential_fields)
+                credential_fields
+                and all(cfg.env.get(key, "").strip() for key in credential_fields)
             )
             needs_credentials = bool(credential_fields and not credential_configured)
             if failure:
                 status = "degraded" if running else "stopped"
                 message = MCP_STARTUP_ERRORS[failure]
             elif not running:
-                status, message = "stopped", "Configuration saved. Retry to start the connector."
+                status, message = (
+                    "stopped",
+                    "Configuration saved. Retry to start the connector.",
+                )
             elif needs_credentials:
                 status, message = (
                     "authentication_required",
@@ -1616,21 +1724,33 @@ def create_agent_router() -> APIRouter:
                 )
             else:
                 status, message = "connected", None
-            state = "connecting" if starting else "failed" if failure or (initialized and not tools) else "ready" if initialized else "saved"
+            state = (
+                "connecting"
+                if starting
+                else "failed"
+                if failure or (initialized and not tools)
+                else "ready"
+                if initialized
+                else "saved"
+            )
             servers.append(
                 {
                     "name": name,
                     "transport": "stdio",
                     "state": state,
                     "credentialFields": sorted(set(cfg.env) | set(credential_fields)),
-                    "accountCheck": profile if profile in {"github", "linkedin"} else None,
+                    "accountCheck": profile
+                    if profile in {"github", "linkedin"}
+                    else None,
                     "connected": state == "ready",
                     "processRunning": running,
                     "sessionInitialized": initialized,
                     "failureStage": failure,
                     "authenticated": verification == "verified",
                     "authenticationStatus": (
-                        verification if verification in {"verified", "rejected"} else "configured"
+                        verification
+                        if verification in {"verified", "rejected"}
+                        else "configured"
                         if credential_configured
                         else "missing"
                         if needs_credentials
@@ -1640,8 +1760,16 @@ def create_agent_router() -> APIRouter:
                     "verifiedStatus": status,
                     "message": message,
                     "tools": tools,
-                    "toolEffects": {info["tool"]: info["effect"] for info in tool_details.values() if info["server"] == name},
-                    "toolIds": {tool_id: info["tool"] for tool_id, info in tool_details.items() if info["server"] == name},
+                    "toolEffects": {
+                        info["tool"]: info["effect"]
+                        for info in tool_details.values()
+                        if info["server"] == name
+                    },
+                    "toolIds": {
+                        tool_id: info["tool"]
+                        for tool_id, info in tool_details.items()
+                        if info["server"] == name
+                    },
                 }
             )
         return {"servers": servers}
@@ -1661,39 +1789,71 @@ def create_agent_router() -> APIRouter:
                 status_code=502,
                 detail="The connector did not respond to the connection test.",
             ) from None
-        return {"verifiedAt": int(time.time() * 1000), "verified": "MCP session responded. Account access was not checked."}
+        return {
+            "verifiedAt": int(time.time() * 1000),
+            "verified": "MCP session responded. Account access was not checked.",
+        }
 
     @router.post("/v1/mcp/verify-account")
     async def verify_mcp_account(req: VerifyMcpAccountRequest):
-        from dabba.agent.mcp_client import connector_profile, load_mcp_config, mcp_tool_id
+        from dabba.agent.mcp_client import (
+            connector_profile,
+            load_mcp_config,
+            mcp_tool_id,
+        )
 
         cfg = load_mcp_config().get(req.name)
         profile = connector_profile(cfg) if cfg else None
-        if profile == "github" and req.repository and re.fullmatch(r"[\w.-]+/[\w.-]+", req.repository) and req.path.strip():
+        if (
+            profile == "github"
+            and req.repository
+            and re.fullmatch(r"[\w.-]+/[\w.-]+", req.repository)
+            and req.path.strip()
+        ):
             owner, repo = req.repository.split("/", 1)
-            tool, args = "get_file_contents", {"owner": owner, "repo": repo, "path": req.path}
-            message = "GitHub read succeeded. Account authentication remains unverified."
+            tool, args = (
+                "get_file_contents",
+                {"owner": owner, "repo": repo, "path": req.path},
+            )
+            message = (
+                "GitHub read succeeded. Account authentication remains unverified."
+            )
         elif profile == "linkedin":
             tool, args = "check_linkedin_connection", {}
             message = "LinkedIn accepted the configured account credential."
         else:
-            raise HTTPException(422, "Choose a supported connector and enter the required read-only target.")
-        if profile == "linkedin" and not cfg.env.get("LINKEDIN_ACCESS_TOKEN", "").strip():
-            raise HTTPException(422, "Configure an account credential before testing account access.")
+            raise HTTPException(
+                422,
+                "Choose a supported connector and enter the required read-only target.",
+            )
+        if (
+            profile == "linkedin"
+            and not cfg.env.get("LINKEDIN_ACCESS_TOKEN", "").strip()
+        ):
+            raise HTTPException(
+                422, "Configure an account credential before testing account access."
+            )
         manager = _get_agent_proxy().mcp_manager
         try:
-            result = await asyncio.to_thread(manager.call_tool, mcp_tool_id(req.name, tool), args)
-        except Exception as exc:
+            result = await asyncio.to_thread(
+                manager.call_tool, mcp_tool_id(req.name, tool), args
+            )
+        except Exception:
             from dabba.agent.mcp_client import MCP_STARTUP_ERRORS
+
             if manager.status()["verification"].get(req.name) == "rejected":
                 raise HTTPException(502, MCP_STARTUP_ERRORS["authentication"]) from None
-            raise HTTPException(502, "Read-only check failed. Check the target and account access.") from None
+            raise HTTPException(
+                502, "Read-only check failed. Check the target and account access."
+            ) from None
         if profile == "github" and not str(result or "").strip():
             raise HTTPException(502, "GitHub returned no file data.")
         if profile == "linkedin" and not str(result).startswith("connected:"):
             if str(result).startswith("authentication_required:"):
                 manager.record_verification(req.name, "rejected")
-                raise HTTPException(502, "LinkedIn rejected the credential or its permissions.")
+                raise HTTPException(
+                    502, "LinkedIn rejected the credential or its permissions."
+                )
             raise HTTPException(502, "LinkedIn account verification did not complete.")
         if profile == "linkedin":
             manager.record_verification(req.name, "verified")
@@ -1717,7 +1877,9 @@ def create_agent_router() -> APIRouter:
 
         configs = load_mcp_config()
         if req.name not in configs:
-            raise HTTPException(status_code=404, detail="This connector has no saved configuration.")
+            raise HTTPException(
+                status_code=404, detail="This connector has no saved configuration."
+            )
         proxy = _get_agent_proxy()
         registry = await asyncio.to_thread(proxy._get_registry)
         summary = await asyncio.to_thread(
@@ -1728,7 +1890,8 @@ def create_agent_router() -> APIRouter:
             raise HTTPException(
                 status_code=502,
                 detail=summary["failed"].get(
-                    req.name, "Connector startup has not completed. Refresh its status and retry if needed."
+                    req.name,
+                    "Connector startup has not completed. Refresh its status and retry if needed.",
                 ),
             )
         return {"connected": True}
@@ -1767,7 +1930,11 @@ def create_agent_router() -> APIRouter:
     @router.patch("/v1/mcp/servers/{name}/credentials")
     async def replace_mcp_credentials(name: str, req: McpCredentialsRequest):
         from dataclasses import replace
-        from dabba.agent.mcp_client import load_mcp_config, register_mcp_tools, save_mcp_config
+        from dabba.agent.mcp_client import (
+            load_mcp_config,
+            register_mcp_tools,
+            save_mcp_config,
+        )
 
         configs = load_mcp_config()
         config = configs.get(name)
@@ -1780,7 +1947,9 @@ def create_agent_router() -> APIRouter:
         save_mcp_config(configs)
         proxy = _get_agent_proxy()
         registry = await asyncio.to_thread(proxy._get_registry)
-        summary = await asyncio.to_thread(proxy.mcp_manager.connect, configs, reconnect=name)
+        summary = await asyncio.to_thread(
+            proxy.mcp_manager.connect, configs, reconnect=name
+        )
         register_mcp_tools(registry, proxy.mcp_manager)
         return {"connected": name in summary["connected"]}
 

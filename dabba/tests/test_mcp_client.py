@@ -40,8 +40,12 @@ def test_connector_startup_stage_and_retry_with_environment(capfd):
         assert manager.status()["servers"] == []
 
         exiting = McpServerConfig(
-            name, sys.executable,
-            ["-c", "import sys; sys.stderr.write('private child diagnostic'); sys.exit(1)"],
+            name,
+            sys.executable,
+            [
+                "-c",
+                "import sys; sys.stderr.write('private child diagnostic'); sys.exit(1)",
+            ],
         )
         failed = manager.connect({name: exiting}, reconnect=name)
         assert "MCP initialization" in failed["failed"][name]
@@ -95,9 +99,13 @@ server.run()
         )
         assert manager.connect({name: working}, reconnect=name)["connected"] == [name]
         assert manager.status()["failures"] == {}
-        assert manager.status()["tools_by_server"] == {name: ["read_fixture", "auth_fixture"]}
+        assert manager.status()["tools_by_server"] == {
+            name: ["read_fixture", "auth_fixture"]
+        }
         manager.ping(name)
-        assert "fixture data" in str(manager.call_tool("mcp__fixture__read_fixture", {}))
+        assert "fixture data" in str(
+            manager.call_tool("mcp__fixture__read_fixture", {})
+        )
         with pytest.raises(RuntimeError, match="rejected the credential") as failure:
             manager.call_tool("mcp__fixture__auth_fixture", {})
         assert "private provider response" not in str(failure.value)
@@ -108,7 +116,10 @@ server.run()
         configs = {name: working, "neighbor": neighbor}
         assert manager.connect(configs)["connected"] == [name, "neighbor"]
         neighbor_session = manager._sessions["neighbor"]
-        assert manager.connect(configs, reconnect=name)["connected"] == [name, "neighbor"]
+        assert manager.connect(configs, reconnect=name)["connected"] == [
+            name,
+            "neighbor",
+        ]
         assert manager._sessions["neighbor"] is neighbor_session
         assert manager.status()["verification"] == {}
         manager.connect({})
@@ -165,7 +176,9 @@ def test_mcp_tool_ids_are_provider_compatible_and_distinct():
     second = mcp_tool_id("Google-Drive", tool)
     assert re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", first)
     assert first != second
-    assert mcp_tool_id("GitHub", "get_file_contents") == "mcp__GitHub__get_file_contents"
+    assert (
+        mcp_tool_id("GitHub", "get_file_contents") == "mcp__GitHub__get_file_contents"
+    )
 
 
 def test_tool_effects_are_conservative_for_custom_servers():
@@ -173,7 +186,9 @@ def test_tool_effects_are_conservative_for_custom_servers():
 
     custom = McpServerConfig("Custom", "node")
     sqlite = McpServerConfig("SQLite", "mcp-server-sqlite")
-    slack = McpServerConfig("Slack", "npx", ["-y", "@modelcontextprotocol/server-slack"])
+    slack = McpServerConfig(
+        "Slack", "npx", ["-y", "@modelcontextprotocol/server-slack"]
+    )
     assert tool_effect(custom, "run") == "unknown"
     assert tool_effect(sqlite, "read_query") == "read"
     assert tool_effect(sqlite, "write_query") == "write"

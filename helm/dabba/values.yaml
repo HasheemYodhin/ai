@@ -1,7 +1,8 @@
-# Set this to the image published by .github/workflows/docker-build-push.yml.
+# Set the repository and optional tag to match the published image.
 image:
   repository: dabba
-  tag: latest
+  # When blank, use the appVersion from Chart.yaml.
+  tag: ""
   pullPolicy: IfNotPresent
   pullSecrets: []
 

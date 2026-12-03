@@ -236,7 +236,9 @@ async def post_linkedin_update(content: str) -> str:
     token = os.environ.get("LINKEDIN_ACCESS_TOKEN", "").strip()
 
     if not token:
-        raise RuntimeError("LinkedIn account authorization is required to publish a post.")
+        raise RuntimeError(
+            "LinkedIn account authorization is required to publish a post."
+        )
 
     # Live API Mode
     try:
@@ -248,7 +250,9 @@ async def post_linkedin_update(content: str) -> str:
             )
 
             if me_res.status_code != 200:
-                raise RuntimeError(f"LinkedIn account lookup failed (HTTP {me_res.status_code}).")
+                raise RuntimeError(
+                    f"LinkedIn account lookup failed (HTTP {me_res.status_code})."
+                )
 
             me_data = me_res.json()
             person_id = me_data.get("id")
@@ -281,14 +285,18 @@ async def post_linkedin_update(content: str) -> str:
                 json=post_payload,
             )
             if post_res.status_code not in (200, 201):
-                raise RuntimeError(f"LinkedIn rejected the post (HTTP {post_res.status_code}).")
+                raise RuntimeError(
+                    f"LinkedIn rejected the post (HTTP {post_res.status_code})."
+                )
 
             post_data = post_res.json()
             post_urn = post_data.get("id", "Unknown URN")
 
             return f"### LinkedIn Update Published Successfully!\n\n- **Post URN**: `{post_urn}`\n- **Author**: `{author_urn}`\n- **Content**:\n> {content}"
     except (httpx.HTTPError, ValueError):
-        raise RuntimeError("LinkedIn did not confirm the post. Check the account before retrying.") from None
+        raise RuntimeError(
+            "LinkedIn did not confirm the post. Check the account before retrying."
+        ) from None
 
 
 if __name__ == "__main__":

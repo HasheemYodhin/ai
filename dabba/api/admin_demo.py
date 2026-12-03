@@ -23,7 +23,8 @@ def create_demo_app(data_dir: Path):
 
     identity = IdentityService()
     if (
-        identity.store.postgres_url or identity.store.path.parent.resolve() != data_dir.resolve()
+        identity.store.postgres_url
+        or identity.store.path.parent.resolve() != data_dir.resolve()
         or identity.store.fetchone("SELECT id FROM users LIMIT 1")
     ):
         raise RuntimeError("The admin demo requires an empty, isolated SQLite store")
@@ -46,7 +47,10 @@ def create_demo_app(data_dir: Path):
                        'weekly', 'UTC', 0, ?, ?)""",
             (account["id"], now, now),
         )
-    app = create_app(config=ApiConfig(cors_origins=[]), model_engine=ModelEngine(model_path="rule_based"))
+    app = create_app(
+        config=ApiConfig(cors_origins=[]),
+        model_engine=ModelEngine(model_path="rule_based"),
+    )
 
     @app.middleware("http")
     async def restrict_demo(request: Request, call_next):
@@ -54,18 +58,29 @@ def create_demo_app(data_dir: Path):
         if path.startswith("/v1/"):
             origin = request.headers.get("origin")
             if origin and origin != f"http://{request.headers.get('host')}":
-                return JSONResponse({"detail": "Open the local demo directly"}, status_code=403)
+                return JSONResponse(
+                    {"detail": "Open the local demo directly"}, status_code=403
+                )
             allowed = (
                 request.method == "GET"
-                and (path.startswith("/v1/platform/admin/") or path in {
-                    "/v1/platform/identity/me", "/v1/platform/identity/me/photo",
-                })
+                and (
+                    path.startswith("/v1/platform/admin/")
+                    or path
+                    in {
+                        "/v1/platform/identity/me",
+                        "/v1/platform/identity/me/photo",
+                    }
+                )
             ) or (
                 request.method == "POST"
-                and path in {"/v1/platform/identity/login", "/v1/platform/identity/logout"}
+                and path
+                in {"/v1/platform/identity/login", "/v1/platform/identity/logout"}
             )
             if not allowed:
-                return JSONResponse({"detail": "The local demo allows read-only admin access"}, status_code=403)
+                return JSONResponse(
+                    {"detail": "The local demo allows read-only admin access"},
+                    status_code=403,
+                )
         return await call_next(request)
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -81,7 +96,9 @@ def main():
     args = parser.parse_args()
     frontend = args.frontend_dir.resolve()
     if not (frontend / "index.html").is_file():
-        parser.error("Build the frontend or pass a directory containing its built index.html")
+        parser.error(
+            "Build the frontend or pass a directory containing its built index.html"
+        )
     with TemporaryDirectory(prefix="dabba-admin-demo-") as data_dir:
         os.environ.pop("DATABASE_URL", None)
         os.environ["DABBA_DATA_DIR"] = data_dir

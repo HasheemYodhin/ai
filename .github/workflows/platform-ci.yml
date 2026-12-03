@@ -336,7 +336,8 @@ jobs:
           curl --fail --silent "$base/code-runner.js" >/dev/null
           curl --fail --silent -D /tmp/dabba-runner-headers "$base/code-runner.html" >/dev/null
           grep -qi '^content-security-policy:.*sandbox allow-scripts' /tmp/dabba-runner-headers
-          restore=$(curl --fail --silent -H 'Authorization: Bearer expired-test-session' "$base/v1/platform/identity/me?restore=true")
+          invalid_session=$(openssl rand -hex 32)
+          restore=$(curl --fail --silent -H "Authorization: Bearer $invalid_session" "$base/v1/platform/identity/me?restore=true")
           test "$restore" = null
           status=$(curl --silent -o /dev/null -w '%{http_code}' "$base/v1/platform/usage")
           test "$status" = 401

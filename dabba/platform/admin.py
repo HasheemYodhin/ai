@@ -22,7 +22,9 @@ def overview(store: PlatformStore) -> dict:
 
 
 def list_accounts(store: PlatformStore, search: str, offset: int, limit: int) -> dict:
-    escaped = search.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    escaped = (
+        search.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    )
     pattern = f"%{escaped}%"
     rows = store.fetchall(
         """SELECT id, email, name, role, disabled, created_at AS "createdAt"
@@ -126,7 +128,9 @@ def record_change(conn, actor_id: str, target_id: str, action: str, now: int) ->
 def revoke_session(store: PlatformStore, actor_id: str, session_id: str) -> None:
     with store.transaction() as conn:
         require_active_admin(conn, actor_id)
-        session = conn.execute("SELECT user_id FROM sessions WHERE id=?", (session_id,)).fetchone()
+        session = conn.execute(
+            "SELECT user_id FROM sessions WHERE id=?", (session_id,)
+        ).fetchone()
         if session is None:
             raise KeyError(session_id)
         if session["user_id"] == actor_id:
@@ -137,11 +141,16 @@ def revoke_session(store: PlatformStore, actor_id: str, session_id: str) -> None
             (now, session_id, now),
         )
         if updated.rowcount:
-            record_change(conn, actor_id, session["user_id"], "admin.revoke_session", now)
+            record_change(
+                conn, actor_id, session["user_id"], "admin.revoke_session", now
+            )
 
 
 def change_access(
-    store: PlatformStore, actor_id: str, target_id: str, action: str,
+    store: PlatformStore,
+    actor_id: str,
+    target_id: str,
+    action: str,
 ) -> None:
     if actor_id == target_id:
         raise ValueError("Your own access cannot be changed here")
@@ -149,7 +158,9 @@ def change_access(
         # Recheck the actor under the write lock so a concurrent suspension or
         # demotion cannot leave the installation with no active administrator.
         require_active_admin(conn, actor_id)
-        target = conn.execute("SELECT role, disabled FROM users WHERE id=?", (target_id,)).fetchone()
+        target = conn.execute(
+            "SELECT role, disabled FROM users WHERE id=?", (target_id,)
+        ).fetchone()
         if target is None:
             raise KeyError(target_id)
         role = {"promote": "admin", "demote": "member"}.get(action, target["role"])

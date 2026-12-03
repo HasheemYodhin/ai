@@ -790,7 +790,11 @@ class IdentityService:
         return self.get_user(user_id)
 
     def login(
-        self, email: str, password: str, *, ttl_seconds: int = 30 * 24 * 3600,
+        self,
+        email: str,
+        password: str,
+        *,
+        ttl_seconds: int = 30 * 24 * 3600,
     ) -> Dict[str, Any]:
         row = self.store.fetchone(
             "SELECT * FROM users WHERE email=?", (email.strip().lower(),)
@@ -839,7 +843,11 @@ class IdentityService:
                 (session_id, row["id"], token_hash, now + ttl_seconds * 1000, now, now),
             )
         user = self.get_user(row["id"])
-        self.store.audit("admin.login" if user["role"] == "admin" else "identity.login", "success", user_id=row["id"])
+        self.store.audit(
+            "admin.login" if user["role"] == "admin" else "identity.login",
+            "success",
+            user_id=row["id"],
+        )
         return {
             "token": token,
             "sessionId": session_id,
@@ -881,8 +889,13 @@ class IdentityService:
             )
 
     def update_profile(
-        self, user_id: str, name: str, bio: str, *,
-        job_title: Optional[str] = None, location: Optional[str] = None,
+        self,
+        user_id: str,
+        name: str,
+        bio: str,
+        *,
+        job_title: Optional[str] = None,
+        location: Optional[str] = None,
         avatar_color: Optional[str] = None,
     ) -> Dict[str, Any]:
         name, bio = name.strip(), bio.strip()
@@ -895,14 +908,22 @@ class IdentityService:
                 """UPDATE users SET name=?, bio=?, job_title=COALESCE(?, job_title),
                    location=COALESCE(?, location), avatar_color=COALESCE(?, avatar_color),
                    updated_at=? WHERE id=?""",
-                (name, bio, job_title.strip() if job_title is not None else None,
-                 location.strip() if location is not None else None,
-                 avatar_color, utc_ms(), user_id),
+                (
+                    name,
+                    bio,
+                    job_title.strip() if job_title is not None else None,
+                    location.strip() if location is not None else None,
+                    avatar_color,
+                    utc_ms(),
+                    user_id,
+                ),
             )
         return self.get_user(user_id)
 
     def profile_photo(self, user_id: str) -> Optional[bytes]:
-        row = self.store.fetchone("SELECT image FROM profile_photos WHERE user_id=?", (user_id,))
+        row = self.store.fetchone(
+            "SELECT image FROM profile_photos WHERE user_id=?", (user_id,)
+        )
         return bytes(row["image"]) if row else None
 
     def set_profile_photo(self, user_id: str, image: Optional[bytes]) -> None:
@@ -915,7 +936,9 @@ class IdentityService:
                        ON CONFLICT (user_id) DO UPDATE SET image=excluded.image""",
                     (user_id, image),
                 )
-            conn.execute("UPDATE users SET updated_at=? WHERE id=?", (utc_ms(), user_id))
+            conn.execute(
+                "UPDATE users SET updated_at=? WHERE id=?", (utc_ms(), user_id)
+            )
 
     def get_user(self, user_id: str) -> Dict[str, Any]:
         row = self.store.fetchone("SELECT * FROM users WHERE id=?", (user_id,))
@@ -2427,14 +2450,19 @@ class CoworkService:
                     return content
         return None
 
-    def connector_action_authorized(self, item_id: str, user_id: str, fingerprint: str) -> bool:
-        return self.store.fetchone(
-            """SELECT 1 FROM approvals AS approval
+    def connector_action_authorized(
+        self, item_id: str, user_id: str, fingerprint: str
+    ) -> bool:
+        return (
+            self.store.fetchone(
+                """SELECT 1 FROM approvals AS approval
                JOIN cowork_runs AS run ON run.task_id=approval.task_id
                WHERE run.item_id=? AND run.user_id=? AND approval.resource=?
                  AND approval.status='approved' LIMIT 1""",
-            (item_id, user_id, fingerprint),
-        ) is not None
+                (item_id, user_id, fingerprint),
+            )
+            is not None
+        )
 
     def task_title(self, task_id: str, user_id: str) -> Optional[str]:
         row = self.store.fetchone(
@@ -2447,7 +2475,8 @@ class CoworkService:
 
     def cancel_task(self, task_id: str, user_id: str) -> Dict[str, Any]:
         row = self.store.fetchone(
-            "SELECT id FROM cowork_runs WHERE task_id=? AND user_id=?", (task_id, user_id)
+            "SELECT id FROM cowork_runs WHERE task_id=? AND user_id=?",
+            (task_id, user_id),
         )
         if row:
             self.cancel_run(row["id"], user_id)
@@ -2472,7 +2501,12 @@ class CoworkService:
                     (now, run["itemId"], user_id),
                 )
                 self._activity(
-                    conn, run["itemId"], user_id, "run.cancelled", {"runId": run_id}, now
+                    conn,
+                    run["itemId"],
+                    user_id,
+                    "run.cancelled",
+                    {"runId": run_id},
+                    now,
                 )
         return self.get_run(run_id, user_id)
 
@@ -3441,7 +3475,10 @@ class ScheduledSkillService:
         return [self._decode_run(row) for row in rows]
 
     def prompt_with_context(
-        self, schedule: Dict[str, Any], user_id: str, current_run_id: Optional[str] = None
+        self,
+        schedule: Dict[str, Any],
+        user_id: str,
+        current_run_id: Optional[str] = None,
     ) -> str:
         """The schedule's instructions plus what a model can't otherwise know.
 

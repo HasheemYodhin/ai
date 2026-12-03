@@ -376,7 +376,9 @@ async def _handle_streaming_chat(
             task = await asyncio.to_thread(tasks.get, task_id)
             return task["status"] == "cancelled"
 
-        stopped_event = 'data: {"error":{"code":"reply_stopped","message":"Reply stopped"}}\n\n'
+        stopped_event = (
+            'data: {"error":{"code":"reply_stopped","message":"Reply stopped"}}\n\n'
+        )
 
         if req.model and not req.model.startswith("dabba"):
             usage_holder: Dict[str, int] = {}
@@ -556,13 +558,20 @@ async def _handle_streaming_chat(
                 return
             if tasks:
                 await asyncio.to_thread(
-                    tasks.append_event, task_id, "task.output.delta", {"content": response_text}
+                    tasks.append_event,
+                    task_id,
+                    "task.output.delta",
+                    {"content": response_text},
                 )
                 await asyncio.to_thread(
                     tasks.transition,
                     task_id,
                     "completed",
-                    result={"content": response_text, "usage": usage_holder, "model": req.model},
+                    result={
+                        "content": response_text,
+                        "usage": usage_holder,
+                        "model": req.model,
+                    },
                 )
         except (asyncio.CancelledError, GeneratorExit):
             if tasks:

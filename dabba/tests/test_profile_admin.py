@@ -29,7 +29,9 @@ def workspace(tmp_path, monkeypatch):
 
 
 def sign_in(client, email):
-    response = client.post(f"{IDENTITY}/login", json={"email": email, "password": PASSWORD})
+    response = client.post(
+        f"{IDENTITY}/login", json={"email": email, "password": PASSWORD}
+    )
     assert response.status_code == 200
     return {"Authorization": f"Bearer {response.json()['token']}"}
 
@@ -44,7 +46,9 @@ def test_legacy_user_schema_gains_profile_columns(tmp_path):
             INSERT INTO users VALUES ('u1', 'legacy@example.test', 'Legacy', 'hash', 'admin', 0, 1, 1);
         """)
     user = IdentityService(core.PlatformStore(path)).get_user("u1")
-    assert user["bio"] == user["avatarColor"] == user["jobTitle"] == user["location"] == ""
+    assert (
+        user["bio"] == user["avatarColor"] == user["jobTitle"] == user["location"] == ""
+    )
 
 
 def test_profile_details_and_private_photo(workspace):
@@ -53,18 +57,39 @@ def test_profile_details_and_private_photo(workspace):
     owner_headers = sign_in(client, owner["email"])
     profile_path = f"{IDENTITY}/me"
     photo_path = f"{profile_path}/photo"
-    profile = {"name": "Member", "bio": "", "jobTitle": " Engineer ", "location": "Bengaluru", "avatarColor": "blue"}
+    profile = {
+        "name": "Member",
+        "bio": "",
+        "jobTitle": " Engineer ",
+        "location": "Bengaluru",
+        "avatarColor": "blue",
+    }
 
     updated = client.patch(profile_path, headers=headers, json=profile).json()
     assert updated["jobTitle"] == "Engineer"
     assert updated["location"] == "Bengaluru"
     assert updated["avatarColor"] == "blue"
-    assert client.patch(profile_path, headers=headers, json={**profile, "avatarColor": "#123456"}).status_code == 400
-    assert client.patch(profile_path, headers=headers, json={"name": "Member", "bio": "Hello"}).json()["location"] == "Bengaluru"
+    assert (
+        client.patch(
+            profile_path, headers=headers, json={**profile, "avatarColor": "#123456"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            profile_path, headers=headers, json={"name": "Member", "bio": "Hello"}
+        ).json()["location"]
+        == "Bengaluru"
+    )
     assert client.get(photo_path).status_code == 401
     assert client.get(photo_path, headers=headers).status_code == 204
     assert client.put(photo_path, headers=headers, content=b"<svg/>").status_code == 400
-    assert client.put(photo_path, headers=headers, content=b"a" * (5 * 1024 * 1024 + 1)).status_code == 413
+    assert (
+        client.put(
+            photo_path, headers=headers, content=b"a" * (5 * 1024 * 1024 + 1)
+        ).status_code
+        == 413
+    )
 
     def jpeg(color):
         image = Image.new("RGB", (410, 200), color)
@@ -74,7 +99,9 @@ def test_profile_details_and_private_photo(workspace):
         image.save(stream, format="JPEG", exif=metadata)
         return stream.getvalue()
 
-    assert client.put(photo_path, headers=headers, content=jpeg("red")).status_code == 204
+    assert (
+        client.put(photo_path, headers=headers, content=jpeg("red")).status_code == 204
+    )
     photo = client.get(photo_path, headers=headers)
     assert photo.headers["content-type"] == "image/webp"
     assert photo.headers["cache-control"] == "no-store"
@@ -83,7 +110,9 @@ def test_profile_details_and_private_photo(workspace):
         assert not image.getexif()
     assert identity.profile_photo(member["id"]) == photo.content
     assert client.get(photo_path, headers=owner_headers).status_code == 204
-    assert client.put(photo_path, headers=headers, content=jpeg("blue")).status_code == 204
+    assert (
+        client.put(photo_path, headers=headers, content=jpeg("blue")).status_code == 204
+    )
     assert client.get(photo_path, headers=headers).content != photo.content
     assert client.delete(photo_path, headers=headers).status_code == 204
     assert client.get(photo_path, headers=headers).status_code == 204
@@ -98,35 +127,85 @@ def test_admin_access_lifecycle_and_audit(workspace):
     for path in (accounts, f"{ADMIN}/overview", f"{ADMIN}/activity"):
         assert client.get(path).status_code == 401
         assert client.get(path, headers=member_headers).status_code == 403
-    assert client.patch(target, headers=member_headers, json={"action": "promote"}).status_code == 403
-    assert client.patch(f"{accounts}/{owner['id']}", headers=owner_headers, json={"action": "suspend"}).status_code == 409
-    assert client.patch(f"{accounts}/missing", headers=owner_headers, json={"action": "suspend"}).status_code == 404
+    assert (
+        client.patch(
+            target, headers=member_headers, json={"action": "promote"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            f"{accounts}/{owner['id']}",
+            headers=owner_headers,
+            json={"action": "suspend"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.patch(
+            f"{accounts}/missing", headers=owner_headers, json={"action": "suspend"}
+        ).status_code
+        == 404
+    )
 
     all_accounts = client.get(accounts, headers=owner_headers, params={"limit": 1})
     assert all_accounts.json()["hasMore"]
     assert all_accounts.headers["cache-control"] == "no-store"
-    match = client.get(accounts, headers=owner_headers, params={"search": "NEW@EXAMPLE.TEST"}).json()["accounts"]
+    match = client.get(
+        accounts, headers=owner_headers, params={"search": "NEW@EXAMPLE.TEST"}
+    ).json()["accounts"]
     assert len(match) == 1 and match[0]["id"] == member["id"]
     assert set(match[0]) == {"id", "name", "email", "disabled", "role", "createdAt"}
-    assert client.get(accounts, headers=owner_headers, params={"search": "%"}).json()["accounts"] == []
+    assert (
+        client.get(accounts, headers=owner_headers, params={"search": "%"}).json()[
+            "accounts"
+        ]
+        == []
+    )
 
     for action in ("promote", "demote", "suspend", "reactivate"):
-        assert client.patch(target, headers=owner_headers, json={"action": action}).status_code == 204
+        assert (
+            client.patch(
+                target, headers=owner_headers, json={"action": action}
+            ).status_code
+            == 204
+        )
         assert client.get(f"{IDENTITY}/me", headers=member_headers).status_code == 401
         if action == "suspend":
-            response = client.post(f"{IDENTITY}/login", json={"email": member["email"], "password": PASSWORD})
+            response = client.post(
+                f"{IDENTITY}/login",
+                json={"email": member["email"], "password": PASSWORD},
+            )
             assert response.status_code == 401
         else:
             member_headers = sign_in(client, member["email"])
-            assert client.get(accounts, headers=member_headers).status_code == (200 if action == "promote" else 403)
-    assert client.patch(target, headers=owner_headers, json={"action": "reactivate"}).status_code == 204
+            assert client.get(accounts, headers=member_headers).status_code == (
+                200 if action == "promote" else 403
+            )
+    assert (
+        client.patch(
+            target, headers=owner_headers, json={"action": "reactivate"}
+        ).status_code
+        == 204
+    )
 
     audit = [
-        event for event in client.get(f"{ADMIN}/activity", headers=owner_headers).json()["events"]
+        event
+        for event in client.get(f"{ADMIN}/activity", headers=owner_headers).json()[
+            "events"
+        ]
         if event["action"] != "admin.login"
     ]
-    assert [event["action"] for event in audit] == ["admin.reactivate", "admin.suspend", "admin.demote", "admin.promote"]
-    assert all(event["actor"] == owner["email"] and event["target"] == member["email"] for event in audit)
+    assert [event["action"] for event in audit] == [
+        "admin.reactivate",
+        "admin.suspend",
+        "admin.demote",
+        "admin.promote",
+    ]
+    assert all(
+        event["actor"] == owner["email"] and event["target"] == member["email"]
+        for event in audit
+    )
     TaskOrchestrator(identity.store).create("fixture", {}, user_id=member["id"])
     overview = client.get(f"{ADMIN}/overview", headers=owner_headers).json()
     assert overview["accounts"] == {"total": 2, "admins": 1, "suspended": 0}
@@ -136,32 +215,66 @@ def test_admin_access_lifecycle_and_audit(workspace):
 def test_shared_login_and_admin_session_management(workspace):
     client, identity, owner, member = workspace
     member_headers = sign_in(client, member["email"])
-    for email, password in ((owner["email"], "wrong"), ("missing@example.test", PASSWORD)):
-        failure = client.post(f"{IDENTITY}/login", json={"email": email, "password": password})
+    for email, password in (
+        (owner["email"], "wrong"),
+        ("missing@example.test", PASSWORD),
+    ):
+        failure = client.post(
+            f"{IDENTITY}/login", json={"email": email, "password": password}
+        )
         assert failure.status_code == 401
         assert failure.json()["error"]["message"] == "Invalid email or password"
-    assert identity.store.fetchone("SELECT COUNT(*) AS count FROM sessions")["count"] == 1
+    assert (
+        identity.store.fetchone("SELECT COUNT(*) AS count FROM sessions")["count"] == 1
+    )
 
-    login = client.post(f"{IDENTITY}/login", json={"email": owner["email"], "password": PASSWORD})
+    login = client.post(
+        f"{IDENTITY}/login", json={"email": owner["email"], "password": PASSWORD}
+    )
     assert login.status_code == 200 and login.headers["cache-control"] == "no-store"
     headers = {"Authorization": f"Bearer {login.json()['token']}"}
     path = f"{ADMIN}/sessions"
     assert client.get(path, headers=member_headers).status_code == 403
     assert client.get(path).status_code == 401
-    rows = {item["email"]: item for item in client.get(path, headers=headers).json()["sessions"]}
+    rows = {
+        item["email"]: item
+        for item in client.get(path, headers=headers).json()["sessions"]
+    }
     session = rows[member["email"]]
-    assert set(session) == {"id", "userId", "email", "createdAt", "lastSeenAt", "expiresAt"}
+    assert set(session) == {
+        "id",
+        "userId",
+        "email",
+        "createdAt",
+        "lastSeenAt",
+        "expiresAt",
+    }
     assert client.post(f"{ADMIN}/login", headers=headers).status_code == 404
-    assert client.delete(f"{path}/{session['id']}", headers=member_headers).status_code == 403
-    assert client.delete(f"{path}/{rows[owner['email']]['id']}", headers=headers).status_code == 409
+    assert (
+        client.delete(f"{path}/{session['id']}", headers=member_headers).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"{path}/{rows[owner['email']]['id']}", headers=headers
+        ).status_code
+        == 409
+    )
     second_session = sign_in(client, member["email"])
     for _ in range(2):
-        assert client.delete(f"{path}/{session['id']}", headers=headers).status_code == 204
+        assert (
+            client.delete(f"{path}/{session['id']}", headers=headers).status_code == 204
+        )
     assert client.get(f"{IDENTITY}/me", headers=member_headers).status_code == 401
     assert client.get(f"{IDENTITY}/me", headers=second_session).status_code == 200
-    assert client.get(f"{ADMIN}/overview", headers=headers).json()["activeSessions"] == 2
+    assert (
+        client.get(f"{ADMIN}/overview", headers=headers).json()["activeSessions"] == 2
+    )
     events = client.get(f"{ADMIN}/activity", headers=headers).json()["events"]
-    assert [event["action"] for event in events] == ["admin.revoke_session", "admin.login"]
+    assert [event["action"] for event in events] == [
+        "admin.revoke_session",
+        "admin.login",
+    ]
     assert events[0]["target"] == member["email"]
 
 
@@ -171,22 +284,41 @@ def test_admin_task_monitor_filters_and_excludes_payloads(workspace):
     member_headers = sign_in(client, member["email"])
     tasks = TaskOrchestrator(identity.store)
     tasks.create("chat", {"message": "private task input"}, user_id=member["id"])
-    failed = tasks.create("cowork_agent", {"instructions": "private task input"}, user_id=owner["id"])
+    failed = tasks.create(
+        "cowork_agent", {"instructions": "private task input"}, user_id=owner["id"]
+    )
     tasks.transition(failed["id"], "running")
     tasks.transition(failed["id"], "failed", error={"message": "private task error"})
     path = f"{ADMIN}/tasks"
     assert client.get(path, headers=member_headers).status_code == 403
-    assert client.get(path, headers=owner_headers, params={"status": "unknown"}).status_code == 422
-    assert client.get(path, headers=owner_headers, params={"limit": 1}).json()["hasMore"]
+    assert (
+        client.get(
+            path, headers=owner_headers, params={"status": "unknown"}
+        ).status_code
+        == 422
+    )
+    assert client.get(path, headers=owner_headers, params={"limit": 1}).json()[
+        "hasMore"
+    ]
     response = client.get(path, headers=owner_headers, params={"status": "failed"})
     [task] = response.json()["tasks"]
     assert task["id"] == failed["id"]
     assert task["owner"] == owner["email"]
-    assert set(task) == {"id", "kind", "status", "progress", "owner", "createdAt", "updatedAt"}
+    assert set(task) == {
+        "id",
+        "kind",
+        "status",
+        "progress",
+        "owner",
+        "createdAt",
+        "updatedAt",
+    }
     assert "private task" not in response.text
 
 
-def test_admin_database_monitor_is_private_and_read_only(workspace, tmp_path, monkeypatch):
+def test_admin_database_monitor_is_private_and_read_only(
+    workspace, tmp_path, monkeypatch
+):
     from dabba.api import conversations_endpoints
 
     client, identity, owner, member = workspace
@@ -225,7 +357,9 @@ def test_admin_database_monitor_is_private_and_read_only(workspace, tmp_path, mo
     assert "fixture that is not" not in degraded.text
 
 
-def test_admin_operations_reports_database_and_backend_without_counting_polls(workspace):
+def test_admin_operations_reports_database_and_backend_without_counting_polls(
+    workspace,
+):
     client, _, owner, member = workspace
     owner_headers = sign_in(client, owner["email"])
     member_headers = sign_in(client, member["email"])
@@ -240,7 +374,9 @@ def test_admin_operations_reports_database_and_backend_without_counting_polls(wo
     transport = TestClient(client.app, raise_server_exceptions=False)
     assert transport.get("/v1/fixture-error", headers=owner_headers).status_code == 500
     response = client.get(path, headers=owner_headers)
-    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert (
+        response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    )
     snapshot = response.json()
     assert snapshot["database"]["engine"] == "sqlite"
     backend = snapshot["backend"]
@@ -271,7 +407,10 @@ def test_admin_workspace_modules_report_safe_metadata(workspace):
         headers = sign_in(client, owner["email"])
         member_headers = sign_in(client, member["email"])
         for module in ("providers", "schedules", "health"):
-            assert client.get(f"{ADMIN}/{module}", headers=member_headers).status_code == 403
+            assert (
+                client.get(f"{ADMIN}/{module}", headers=member_headers).status_code
+                == 403
+            )
         providers = client.get(f"{ADMIN}/providers", headers=headers)
         assert providers.json()["providers"][0]["model"] == "fixture-model"
         assert "private diagnostic" not in providers.text
@@ -292,9 +431,16 @@ def test_local_demo_sign_in_is_isolated_and_read_only(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         IdentityService.hash_password(DEMO_PASSWORD)
     with TestClient(create_demo_app(tmp_path), base_url="http://127.0.0.1") as client:
-        login = client.post(f"{IDENTITY}/login", json={"email": DEMO_EMAIL, "password": DEMO_PASSWORD})
+        login = client.post(
+            f"{IDENTITY}/login", json={"email": DEMO_EMAIL, "password": DEMO_PASSWORD}
+        )
         assert login.status_code == 200 and login.json()["user"]["role"] == "admin"
         headers = {"Authorization": f"Bearer {login.json()['token']}"}
         assert client.get(f"{ADMIN}/health", headers=headers).status_code == 200
-        assert client.get(f"{ADMIN}/overview", headers={**headers, "Host": "example.test"}).status_code == 400
+        assert (
+            client.get(
+                f"{ADMIN}/overview", headers={**headers, "Host": "example.test"}
+            ).status_code
+            == 400
+        )
         assert client.post("/v1/code/execute", headers=headers).status_code == 403
