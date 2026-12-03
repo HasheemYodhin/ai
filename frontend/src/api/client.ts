@@ -278,6 +278,18 @@ export class ApiClient {
     return this.platformRequest('/admin/operations', { signal, cache: 'no-store' })
   }
 
+  adminProviders(offset: number, signal: AbortSignal): Promise<{ providers: AdminProvider[]; hasMore: boolean }> {
+    return this.platformRequest(`/admin/providers?offset=${offset}`, { signal, cache: 'no-store' })
+  }
+
+  adminSchedules(offset: number, signal: AbortSignal): Promise<{ schedules: AdminSchedule[]; hasMore: boolean }> {
+    return this.platformRequest(`/admin/schedules?offset=${offset}`, { signal, cache: 'no-store' })
+  }
+
+  adminHealth(signal: AbortSignal): Promise<AdminHealth> {
+    return this.platformRequest('/admin/health', { signal, cache: 'no-store' })
+  }
+
   adminAccounts(search: string, offset: number, signal: AbortSignal): Promise<{ accounts: AdminAccount[]; hasMore: boolean }> {
     const query = new URLSearchParams({ search, offset: String(offset) })
     return this.platformRequest(`/admin/accounts?${query}`, { signal, cache: 'no-store' })
@@ -1410,6 +1422,21 @@ export type AdminSession = { id: string; userId: string; email: string; createdA
 export type AdminTask = { id: string; kind: string; status: string; progress: number; owner: string | null; createdAt: number; updatedAt: number }
 export type AdminOverview = { accounts: { total: number; admins: number; suspended: number }; activeSessions: number; tasks: { status: string; total: number }[] }
 export type AdminDatabaseStatus = 'healthy' | 'degraded' | 'unavailable' | 'not_initialized'
+export type AdminProvider = {
+  provider: string; model: string; state: string; successes: number; failures: number
+  latencyMs: number | null; blockedUntil: number | null; updatedAt: number
+}
+export type AdminSchedule = {
+  id: string; kind: 'skill' | 'cowork'; name: string; owner: string | null; cadence: string
+  timeZone: string; enabled: boolean; nextRunAt: number | null; lastRunAt: number | null; lastStatus: string | null
+}
+export type AdminHealth = {
+  version: string
+  checkedAt: number
+  database: Pick<AdminDatabaseSnapshot, 'engine' | 'status'>
+  scheduler: { status: 'starting' | 'running' | 'busy' | 'degraded' | 'stopped'; checkedAt: number | null }
+  backgroundTasks: number
+}
 export type AdminDiskUsage = { totalBytes: number; usedBytes: number; freeBytes: number }
 export type AdminOperationsSnapshot = {
   database: AdminDatabaseSnapshot

@@ -75,6 +75,39 @@ def list_tasks(store: PlatformStore, status: str, offset: int, limit: int) -> di
     return {"tasks": rows[:limit], "hasMore": len(rows) > limit}
 
 
+def list_providers(store: PlatformStore, offset: int, limit: int) -> dict:
+    rows = store.fetchall(
+        """SELECT provider, model, state, successes, failures, latency_ms AS "latencyMs",
+                  blocked_until AS "blockedUntil", updated_at AS "updatedAt"
+           FROM provider_health ORDER BY updated_at DESC, provider, model
+           LIMIT ? OFFSET ?""",
+        (limit + 1, offset),
+    )
+    return {"providers": rows[:limit], "hasMore": len(rows) > limit}
+
+
+def list_schedules(store: PlatformStore, offset: int, limit: int) -> dict:
+    rows = store.fetchall(
+        """SELECT s.id, s.kind, s.name, u.email AS owner, s.cadence, s.time_zone AS "timeZone",
+                  s.enabled, s.next_run_at AS "nextRunAt", s.last_run_at AS "lastRunAt",
+                  s.last_status AS "lastStatus"
+           FROM (
+               SELECT id, 'skill' AS kind, name, user_id, cadence, time_zone, enabled,
+                      next_run_at, last_run_at, last_status FROM scheduled_skills
+               UNION ALL
+               SELECT c.id, 'cowork', i.title, c.user_id, c.cadence, 'UTC', c.enabled,
+                      c.next_run_at, c.last_run_at, c.last_status
+               FROM cowork_schedules c JOIN cowork_items i ON i.id=c.item_id
+           ) s LEFT JOIN users u ON u.id=s.user_id
+           ORDER BY s.enabled DESC, CASE WHEN s.next_run_at IS NULL THEN 1 ELSE 0 END,
+                    s.next_run_at, s.kind, s.id LIMIT ? OFFSET ?""",
+        (limit + 1, offset),
+    )
+    for row in rows:
+        row["enabled"] = bool(row["enabled"])
+    return {"schedules": rows[:limit], "hasMore": len(rows) > limit}
+
+
 def require_active_admin(conn, actor_id: str) -> None:
     if not conn.execute(
         "SELECT id FROM users WHERE id=? AND role='admin' AND disabled=0", (actor_id,)

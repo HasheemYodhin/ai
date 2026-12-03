@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, Database, KeyRound, LayoutDashboard, LogOut, Plug, RefreshCw, Search, ShieldCheck, UserRound, Users } from 'lucide-react'
+import { Activity, ArrowLeft, CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Database, HeartPulse, KeyRound, LayoutDashboard, LogOut, Plug, RefreshCw, Search, ShieldCheck, UserRound, Users } from 'lucide-react'
 import { DatabaseMonitor } from '@/components/DatabaseMonitor'
 import { OperationsDashboard } from '@/components/OperationsDashboard'
-import { apiClient, HttpResponseError, type AdminAccount, type AdminAction, type AdminEvent, type AdminOverview, type AdminSession, type AdminTask } from '@/api/client'
+import { PlatformHealth, Providers, ScheduledJobs } from '@/components/AdminModules'
+import { apiClient, HttpResponseError, type AdminAccount, type AdminAction, type AdminEvent, type AdminOverview, type AdminProvider, type AdminSchedule, type AdminSession, type AdminTask } from '@/api/client'
 import { AccountAvatar } from '@/components/AccountAvatar'
 import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
@@ -14,15 +15,20 @@ const sections = [
   { id: 'sessions', label: 'Sessions', icon: KeyRound },
   { id: 'tasks', label: 'Task monitor', icon: Activity },
   { id: 'database', label: 'Database', icon: Database },
+  { id: 'providers', label: 'Providers', icon: Plug },
+  { id: 'schedules', label: 'Scheduled jobs', icon: CalendarClock },
+  { id: 'health', label: 'Platform health', icon: HeartPulse },
   { id: 'activity', label: 'Audit log', icon: ClipboardList },
 ] as const
 type Section = typeof sections[number]['id']
-const isMonitor = (section: Section) => section === 'database' || section === 'operations'
+const isMonitor = (section: Section) => section === 'database' || section === 'operations' || section === 'health'
 type Data =
   | { section: 'overview'; overview: AdminOverview }
   | { section: 'accounts'; accounts: AdminAccount[]; hasMore: boolean }
   | { section: 'sessions'; sessions: AdminSession[]; hasMore: boolean }
   | { section: 'tasks'; tasks: AdminTask[]; hasMore: boolean }
+  | { section: 'providers'; providers: AdminProvider[]; hasMore: boolean }
+  | { section: 'schedules'; schedules: AdminSchedule[]; hasMore: boolean }
   | { section: 'activity'; events: AdminEvent[]; hasMore: boolean }
 
 const PAGE_SIZE = 25
@@ -72,6 +78,8 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
       if (section === 'accounts') return { section, ...await apiClient.adminAccounts(search, offset, signal) }
       if (section === 'sessions') return { section, ...await apiClient.adminSessions(offset, signal) }
       if (section === 'tasks') return { section, ...await apiClient.adminTasks(taskStatus, offset, signal) }
+      if (section === 'providers') return { section, ...await apiClient.adminProviders(offset, signal) }
+      if (section === 'schedules') return { section, ...await apiClient.adminSchedules(offset, signal) }
       if (section === 'activity') return { section, ...await apiClient.adminActivity(offset, signal) }
       return { section, overview: await apiClient.adminOverview(signal) }
     }
@@ -153,11 +161,15 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
               sessions: 'Review active sessions and sign out a selected session for another account.',
               tasks: 'Monitor background tasks across this installation.',
               database: 'Check the database used by this Dabba installation.',
+              providers: 'Review model-provider activity observed by Dabba.',
+              schedules: 'Review scheduled skills and Cowork jobs across this installation.',
+              health: 'Check the database, scheduler, and background workers.',
               activity: 'Review administrator sign-ins and changes to account access.',
             }[section]}</p>
           </div>
           {section === 'database' && <DatabaseMonitor />}
           {section === 'operations' && <OperationsDashboard />}
+          {section === 'health' && <PlatformHealth />}
           {section === 'accounts' && <form className="flex max-w-lg flex-wrap gap-2" onSubmit={event => {
             event.preventDefault()
             setSearch(input.trim())
@@ -170,7 +182,7 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
             <button className={button} type="submit">Search</button>
             {search && <button className={button} type="button" onClick={() => { setInput(''); setSearch(''); setOffset(0) }}>Clear</button>}
           </form>}
-          {(section === 'tasks' || section === 'sessions') && <div className="flex flex-wrap items-center gap-3">
+          {(section === 'tasks' || section === 'sessions' || section === 'providers' || section === 'schedules') && <div className="flex flex-wrap items-center gap-3">
             {section === 'tasks' && <label className="flex flex-wrap items-center gap-2 text-sm">
               Task status
               <select value={taskStatus} className={`${button} bg-surface dark:bg-surface-dark-secondary`} onChange={event => {
@@ -195,6 +207,8 @@ export function AdminSite({ onBack, onOpenTasks, onOpenConnectors }: {
                   {data.section === 'sessions' && <Sessions sessions={data.sessions} currentUserId={currentUser?.id}
                     onRevoke={session => { setActionError(''); setPending({ action: 'revoke_session', session }) }} />}
                   {data.section === 'tasks' && <Tasks tasks={data.tasks} />}
+                  {data.section === 'providers' && <Providers providers={data.providers} />}
+                  {data.section === 'schedules' && <ScheduledJobs schedules={data.schedules} />}
                   {(offset > 0 || data.hasMore) && <div className="flex items-center gap-3">
                     <button className={button} disabled={!offset} onClick={() => setOffset(value => value - PAGE_SIZE)}><ChevronLeft className="h-4 w-4" aria-hidden="true" /> Previous</button>
                     <span className={`text-sm ${muted}`}>Page {offset / PAGE_SIZE + 1}</span>

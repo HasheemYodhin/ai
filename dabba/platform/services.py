@@ -723,6 +723,10 @@ class IdentityService:
     def hash_password(cls, password: str) -> str:
         if len(password) < 10:
             raise ValueError("Password must be at least 10 characters")
+        return cls._encode_password(password)
+
+    @classmethod
+    def _encode_password(cls, password: str) -> str:
         salt = secrets.token_bytes(16)
         digest = hashlib.pbkdf2_hmac(
             "sha256", password.encode("utf-8"), salt, cls.ITERATIONS

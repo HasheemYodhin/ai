@@ -91,7 +91,7 @@ test('Profile persists account details, avatar color and a removable photo', asy
   await page.getByRole('button', { name: 'Profile', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog.getByText('user@example.com')).toBeVisible()
-  await expect(dialog.getByText('Administrator', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Account role', { exact: true })).toHaveCount(0)
   const save = dialog.getByRole('button', { name: 'Save profile' })
   await expect(save).toBeDisabled()
   await dialog.getByLabel('Display name').fill('Updated User')

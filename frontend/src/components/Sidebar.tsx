@@ -282,6 +282,7 @@ export function Sidebar({
             )}
             {navItem('cowork', <BriefcaseBusiness className="w-4 h-4 flex-shrink-0" />, 'Cowork')}
             {navItem('agents', <Bot className="w-4 h-4 flex-shrink-0" />, 'Agents')}
+            {isAdmin && navItem('admin', <ShieldCheck className="w-4 h-4 flex-shrink-0" />, 'Admin site')}
           </nav>
           {moreOpen && <nav className="space-y-0.5 mt-0.5">
             {navItem('scheduled-skills', <CalendarClock className="w-4 h-4 flex-shrink-0" />, 'Scheduled skills')}
@@ -370,12 +371,6 @@ export function Sidebar({
               >
                 <Settings className="w-4 h-4" /> Settings
               </button>
-              {isAdmin && <button
-                onClick={() => { setProfileMenuOpen(false); navigateFromSidebar('admin') }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm text-text-primary transition-colors hover:bg-surface-tertiary dark:text-text-dark-primary dark:hover:bg-surface-dark-tertiary"
-              >
-                <ShieldCheck className="w-4 h-4" /> Admin site
-              </button>}
               <button
                 onClick={() => { setProfileMenuOpen(false); logout() }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-sm text-red-500 hover:bg-red-500/10 transition-colors"

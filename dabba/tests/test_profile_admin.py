@@ -249,3 +249,49 @@ def test_admin_operations_reports_database_and_backend_without_counting_polls(wo
     client.get(f"{ADMIN}/database", headers=owner_headers)
     repeated = client.get(path, headers=owner_headers).json()["backend"]
     assert repeated["requests"] == backend["requests"]
+
+
+def test_admin_workspace_modules_report_safe_metadata(workspace):
+    client, identity, owner, member = workspace
+    with identity.store.transaction() as conn:
+        conn.execute(
+            """INSERT INTO provider_health (provider, model, state, last_error_message, updated_at)
+               VALUES ('fixture-provider', 'fixture-model', 'closed', 'private diagnostic', 1)"""
+        )
+        conn.execute(
+            """INSERT INTO scheduled_skills
+               (id, user_id, name, skill_name, instructions, cadence, time_zone, created_at, updated_at)
+               VALUES ('job', ?, 'Weekly status', 'Report', 'private instructions', 'weekly', 'Asia/Kolkata', 1, 1)""",
+            (owner["id"],),
+        )
+    with client:
+        headers = sign_in(client, owner["email"])
+        member_headers = sign_in(client, member["email"])
+        for module in ("providers", "schedules", "health"):
+            assert client.get(f"{ADMIN}/{module}", headers=member_headers).status_code == 403
+        providers = client.get(f"{ADMIN}/providers", headers=headers)
+        assert providers.json()["providers"][0]["model"] == "fixture-model"
+        assert "private diagnostic" not in providers.text
+        schedules = client.get(f"{ADMIN}/schedules", headers=headers)
+        assert schedules.json()["schedules"][0]["timeZone"] == "Asia/Kolkata"
+        assert "private instructions" not in schedules.text
+        health = client.get(f"{ADMIN}/health", headers=headers).json()
+        assert health["database"]["status"] == "healthy"
+        assert health["scheduler"]["status"] in {"starting", "running"}
+
+
+def test_local_demo_sign_in_is_isolated_and_read_only(tmp_path, monkeypatch):
+    from dabba.api.admin_demo import create_demo_app, DEMO_EMAIL, DEMO_PASSWORD
+
+    monkeypatch.setenv("DABBA_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(core, "_default_store", None)
+    with pytest.raises(ValueError):
+        IdentityService.hash_password(DEMO_PASSWORD)
+    with TestClient(create_demo_app(tmp_path), base_url="http://127.0.0.1") as client:
+        login = client.post(f"{ADMIN}/login", json={"email": DEMO_EMAIL, "password": DEMO_PASSWORD})
+        assert login.status_code == 200 and login.json()["user"]["role"] == "admin"
+        headers = {"Authorization": f"Bearer {login.json()['token']}"}
+        assert client.get(f"{ADMIN}/health", headers=headers).status_code == 200
+        assert client.get(f"{ADMIN}/overview", headers={**headers, "Host": "example.test"}).status_code == 400
+        assert client.post("/v1/code/execute", headers=headers).status_code == 403

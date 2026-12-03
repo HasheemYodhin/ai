@@ -49,7 +49,7 @@ from the same panel. Photos are stored with the account, cropped to 256 × 256
 pixels, and available only through the signed-in user's profile endpoint. The
 server accepts still JPEG, PNG, and WebP files up to 5 MB.
 
-Administrators can open **Admin site** from the account menu or navigate to
+Administrators can open **Admin site** from the workspace sidebar or navigate to
 `/admin`. Signed-out users see the administrator sign-in form, also available at
 `/admin/login`. It uses existing Dabba credentials, issues a 12-hour session,
 and requires an active administrator account. The first account created on an
@@ -96,6 +96,16 @@ empty installation has the administrator role.
   for monitors outside the admin console.
 - **Audit log** records sign-ins through the administrator form, session
   revocations, and changes to account access.
+- **Providers** lists model-provider observations, outcomes, and response times.
+- **Scheduled jobs** lists installation-wide scheduled skills and Cowork jobs
+  with their owners, cadence, next run, and most recent outcome.
+- **Platform health** reports API responsiveness, database status, the
+  scheduler's latest cycle, and active background work.
+
+For a local demo, build the frontend and run `python -m dabba.api.admin_demo`
+from the repository root. Open `http://127.0.0.1:8089/admin` and sign in with
+`admin@gmail.com` and `admin`. The demo serves read-only admin data on loopback
+and uses a temporary SQLite database deleted when the server exits.
 
 ## Cowork and scheduled skills
 

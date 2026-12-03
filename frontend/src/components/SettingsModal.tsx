@@ -1427,11 +1427,7 @@ function ProfileTab({ user }: { user: UserProfile }) {
         <textarea id="profile-bio" rows={3} maxLength={280} className={fieldClass}
           value={bio} disabled={saving} onChange={event => { setBio(event.currentTarget.value); setSaved(false) }} />
       </div>
-      <dl className="grid grid-cols-2 gap-3 text-sm">
-        <div>
-          <dt className={labelClass}>Account role</dt>
-          <dd className="mt-1">{user.role === 'admin' ? 'Administrator' : 'Member'}</dd>
-        </div>
+      <dl className="text-sm">
         <div>
           <dt className={labelClass}>Member since</dt>
           <dd className="mt-1">{new Date(user.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}</dd>

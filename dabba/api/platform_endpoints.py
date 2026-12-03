@@ -384,7 +384,15 @@ def _bearer(authorization: Optional[str]) -> str:
 
 
 def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
-    router = APIRouter(prefix="/v1/platform", tags=["platform"])
+    @contextlib.asynccontextmanager
+    async def platform_lifespan(_app):
+        await start_scheduler()
+        try:
+            yield
+        finally:
+            await stop_scheduler()
+
+    router = APIRouter(prefix="/v1/platform", tags=["platform"], lifespan=platform_lifespan)
     tasks = TaskOrchestrator()
     approvals = ApprovalService()
     identity = IdentityService()
@@ -404,6 +412,7 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
     agent_definitions = AgentDefinitionService()
     skill_packages = SkillPackageService()
     scheduler_task: Optional[asyncio.Task[Any]] = None
+    scheduler_check: Dict[str, Any] = {"status": "starting", "checkedAt": None}
     background_tasks: set[asyncio.Task[Any]] = set()
     low_memory = os.getenv("DABBA_LOW_MEMORY", "").lower() in {"1", "true"}
 
@@ -870,8 +879,10 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
     async def scheduler_loop() -> None:
         while True:
             if low_memory and background_tasks:
+                scheduler_check.update(status="busy", checkedAt=utc_ms())
                 await asyncio.sleep(30)
                 continue
+            healthy = True
             try:
                 await asyncio.to_thread(scheduled_skills.dispatch_due)
                 queued_runs = await asyncio.to_thread(
@@ -889,7 +900,7 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             except Exception:
                 # Individual dispatch failures are retained by the durable task layer;
                 # the scheduler itself must stay alive for later schedules.
-                pass
+                healthy = False
             try:
                 due_cowork = (
                     []
@@ -908,21 +919,20 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                         )
                     )
             except Exception:
-                pass
+                healthy = False
+            scheduler_check.update(status="running" if healthy else "degraded", checkedAt=utc_ms())
             await asyncio.sleep(30)
 
-    @router.on_event("startup")
     async def start_scheduler() -> None:
         nonlocal scheduler_task
         # Background Cowork workers do not survive a process restart. Release
         # their durable rows before serving requests, otherwise VS Code and
         # the web app only show a permanently-running task with no Stop or
         # Continue path.
-        cowork.recover_orphaned_runs()
+        await asyncio.to_thread(cowork.recover_orphaned_runs)
         if scheduler_task is None or scheduler_task.done():
             scheduler_task = asyncio.create_task(scheduler_loop())
 
-    @router.on_event("shutdown")
     async def stop_scheduler() -> None:
         nonlocal scheduler_task
         if scheduler_task:
@@ -1742,6 +1752,26 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
                 "resources": state.runtime_monitor.resources(get_platform_data_dir()),
                 **state.runtime_monitor.snapshot(),
             },
+        }
+
+    @router.get("/admin/providers", dependencies=[Depends(administrator)])
+    def admin_providers(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+        return admin.list_providers(identity.store, offset, limit)
+
+    @router.get("/admin/schedules", dependencies=[Depends(administrator)])
+    def admin_schedules(offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+        return admin.list_schedules(identity.store, offset, limit)
+
+    @router.get("/admin/health", dependencies=[Depends(administrator)])
+    async def admin_platform_health(request: Request):
+        database = await asyncio.to_thread(admin_database)
+        scheduler = dict(scheduler_check) if scheduler_task and not scheduler_task.done() else {
+            "status": "stopped", "checkedAt": scheduler_check["checkedAt"],
+        }
+        return {
+            "version": request.app.version, "checkedAt": utc_ms(),
+            "database": {"engine": database["engine"], "status": database["status"]},
+            "scheduler": scheduler, "backgroundTasks": len(background_tasks),
         }
 
     @router.get("/admin/accounts", dependencies=[Depends(administrator)])

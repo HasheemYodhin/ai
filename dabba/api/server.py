@@ -943,7 +943,9 @@ def create_app(
             start = time.perf_counter()
             path = scope["path"].rstrip("/")
             monitor_request = (
-                path.startswith("/v1/") and path not in {"/v1/platform/admin/operations", "/v1/platform/admin/database"}
+                path.startswith("/v1/") and path not in {
+                    "/v1/platform/admin/operations", "/v1/platform/admin/database", "/v1/platform/admin/health",
+                }
             )
             response_started = False
 

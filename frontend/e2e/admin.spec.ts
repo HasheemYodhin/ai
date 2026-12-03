@@ -3,6 +3,41 @@ import { expect, test } from '@playwright/test'
 const owner = { id: 'owner', name: 'Hannah Owner', email: 'owner@example.test', role: 'admin', createdAt: 1762000000000, updatedAt: 1762000000000 }
 const member = { id: 'member', name: 'Casey Member', email: 'member@example.test', role: 'member', createdAt: 1762000000000, updatedAt: 1762000000000 }
 
+test('admin modules load providers, schedules and platform health at /admin', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dabba-session-token', 'fixture-session'))
+  await page.route('**/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/identity/me')) return route.fulfill({ json: owner })
+    if (path.endsWith('/admin/overview')) {
+      return route.fulfill({ json: { accounts: { total: 1, admins: 1, suspended: 0 }, activeSessions: 1, tasks: [] } })
+    }
+    if (path.endsWith('/admin/providers')) return route.fulfill({ json: {
+      providers: [{ provider: 'nvidia', model: 'Nemotron fixture', state: 'closed', successes: 2, failures: 0, latencyMs: 76, blockedUntil: null, updatedAt: owner.createdAt }],
+      hasMore: false,
+    } })
+    if (path.endsWith('/admin/schedules')) return route.fulfill({ json: {
+      schedules: [{ id: 'job', kind: 'skill', name: 'Weekly status', owner: owner.email, cadence: 'weekly',
+        timeZone: 'Asia/Kolkata', enabled: true, nextRunAt: owner.createdAt, lastRunAt: null, lastStatus: null }],
+      hasMore: false,
+    } })
+    if (path.endsWith('/admin/health')) return route.fulfill({ json: {
+      version: '0.1.0', checkedAt: owner.createdAt, database: { engine: 'sqlite', status: 'healthy' },
+      scheduler: { status: 'running', checkedAt: owner.createdAt }, backgroundTasks: 2,
+    } })
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/admin')
+  await page.getByRole('button', { name: 'Providers', exact: true }).click()
+  await expect(page.getByText('Nemotron fixture')).toBeVisible()
+  await page.getByRole('button', { name: 'Scheduled jobs', exact: true }).click()
+  await expect(page.getByText('Weekly status')).toBeVisible()
+  await expect(page.getByText('(Asia/Kolkata)', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Platform health', exact: true }).click()
+  await expect(page.getByText('2 active background jobs')).toBeVisible()
+  await expect(page).toHaveURL(/\/admin$/)
+})
+
 test('operations and database dashboards show backend and PostgreSQL resource usage', async ({ page }) => {
   let reachable = true
   let volumeMounted = false
@@ -139,6 +174,8 @@ test('administrator opens the site, searches accounts and confirms a suspension'
   const sidebar = page.getByTitle('Open sidebar (Ctrl+B)')
   await expect(sidebar.or(accountMenu).filter({ visible: true })).toBeVisible()
   if (await sidebar.isVisible()) await sidebar.click()
+  await accountMenu.click()
+  await expect(page.getByRole('button', { name: 'Admin site', exact: true })).toHaveCount(1)
   await accountMenu.click()
   await page.getByRole('button', { name: 'Admin site', exact: true }).click()
   await expect(page).toHaveURL(/\/admin$/)
