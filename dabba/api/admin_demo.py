@@ -62,7 +62,7 @@ def create_demo_app(data_dir: Path):
                 })
             ) or (
                 request.method == "POST"
-                and path in {"/v1/platform/admin/login", "/v1/platform/identity/logout"}
+                and path in {"/v1/platform/identity/login", "/v1/platform/identity/logout"}
             )
             if not allowed:
                 return JSONResponse({"detail": "The local demo allows read-only admin access"}, status_code=403)

@@ -1652,7 +1652,8 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/identity/login")
-    def login(body: LoginRequest):
+    def login(body: LoginRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
         try:
             return identity.login(body.email, body.password)
         except ValueError as exc:
@@ -1719,16 +1720,6 @@ def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
             raise HTTPException(status_code=403, detail="Administrator access is required")
         response.headers["Cache-Control"] = "no-store"
         return user
-
-    @router.post("/admin/login")
-    def admin_login(body: LoginRequest, response: Response):
-        response.headers["Cache-Control"] = "no-store"
-        try:
-            return identity.login(body.email, body.password, admin_only=True, ttl_seconds=12 * 3600)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=401, detail=str(exc), headers={"Cache-Control": "no-store"},
-            ) from exc
 
     @router.get("/admin/overview", dependencies=[Depends(administrator)])
     def admin_overview():

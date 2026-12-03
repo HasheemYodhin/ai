@@ -814,7 +814,7 @@ def create_app(
             (
                 request.method == "POST"
                 and path
-                in {"/v1/platform/identity/signup", "/v1/platform/identity/login", "/v1/platform/admin/login"}
+                in {"/v1/platform/identity/signup", "/v1/platform/identity/login"}
             )
             or (
                 request.method in {"GET", "HEAD"}

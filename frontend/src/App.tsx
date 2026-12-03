@@ -576,14 +576,19 @@ function publicScreenFor(pathname: string): PublicScreen {
  */
 function AuthGate() {
   const { currentUser, isReady } = useAuth()
-  const [screen, setScreen] = useState<PublicScreen>(() => publicScreenFor(window.location.pathname))
+  const [publicScreen, setScreen] = useState<PublicScreen>(() => publicScreenFor(window.location.pathname))
+  const screen = /^\/admin(?:\/login)?\/?$/.test(window.location.pathname) ? 'login' : publicScreen
   const [shareId, setShareId] = useState(() => /^\/share\/([A-Za-z0-9_-]{32})\/?$/.exec(window.location.pathname)?.[1])
 
   useEffect(() => {
     const onPopState = () => {
+      if (/^\/admin\/login\/?$/.test(window.location.pathname)) {
+        window.history.replaceState(null, '', '/admin')
+      }
       setScreen(publicScreenFor(window.location.pathname))
       setShareId(/^\/share\/([A-Za-z0-9_-]{32})\/?$/.exec(window.location.pathname)?.[1])
     }
+    if (/^\/admin\/login\/?$/.test(window.location.pathname)) onPopState()
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
@@ -611,9 +616,6 @@ function AuthGate() {
   }
   if (screen === 'privacy' || screen === 'terms') return <LegalPage kind={screen} onHome={() => go('home')} onSwitch={kind => go(kind)} />
   if (currentUser) return <ChatApp />
-  if (/^\/admin(?:\/login)?\/?$/.test(window.location.pathname)) {
-    return <AuthPage key="admin" admin onHome={() => go('home')} />
-  }
   if (screen === 'try') return <GuestChatPage onLogin={() => go('login')} onSignup={() => go('signup')} onHome={() => go('home')} />
   if (screen === 'not-found') return <NotFoundPage onHome={() => go('home')} />
   if (screen === 'home') return <LandingPage onTry={() => go('try')} onLogin={() => go('login')} onSignup={() => go('signup')} onNavigate={path => go(path === '/privacy' ? 'privacy' : 'terms')} />

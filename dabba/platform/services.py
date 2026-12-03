@@ -791,14 +791,9 @@ class IdentityService:
 
     def login(
         self, email: str, password: str, *, ttl_seconds: int = 30 * 24 * 3600,
-        admin_only: bool = False,
     ) -> Dict[str, Any]:
         row = self.store.fetchone(
             "SELECT * FROM users WHERE email=?", (email.strip().lower(),)
-        )
-        action = "admin.login" if admin_only else "identity.login"
-        invalid_credentials = (
-            "Invalid administrator email or password" if admin_only else "Invalid email or password"
         )
         if (
             not row
@@ -806,13 +801,13 @@ class IdentityService:
             or not self.verify_password(password, row["password_hash"])
         ):
             self.store.audit(
-                action,
+                "identity.login",
                 "denied",
                 details={
                     "emailHash": hashlib.sha256(email.lower().encode()).hexdigest()[:16]
                 },
             )
-            raise ValueError(invalid_credentials)
+            raise ValueError("Invalid email or password")
         token = secrets.token_urlsafe(48)
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         now = utc_ms()
@@ -823,7 +818,7 @@ class IdentityService:
                 "SELECT id FROM users WHERE id=? AND disabled=0 AND password_hash=?",
                 (row["id"], row["password_hash"]),
             ).fetchone():
-                raise ValueError(invalid_credentials)
+                raise ValueError("Invalid email or password")
             # Installs created before "first account = owner" may have no
             # owner at all; the oldest account claims it on its next login.
             conn.execute(
@@ -835,10 +830,6 @@ class IdentityService:
                 """,
                 (now, row["id"]),
             )
-            if admin_only and not conn.execute(
-                "SELECT id FROM users WHERE id=? AND role='admin'", (row["id"],)
-            ).fetchone():
-                raise ValueError(invalid_credentials)
             conn.execute(
                 """
                 INSERT INTO sessions
@@ -847,12 +838,13 @@ class IdentityService:
                 """,
                 (session_id, row["id"], token_hash, now + ttl_seconds * 1000, now, now),
             )
-        self.store.audit(action, "success", user_id=row["id"])
+        user = self.get_user(row["id"])
+        self.store.audit("admin.login" if user["role"] == "admin" else "identity.login", "success", user_id=row["id"])
         return {
             "token": token,
             "sessionId": session_id,
             "expiresAt": now + ttl_seconds * 1000,
-            "user": self.get_user(row["id"]),
+            "user": user,
         }
 
     def authenticate(self, token: str) -> Optional[Dict[str, Any]]:

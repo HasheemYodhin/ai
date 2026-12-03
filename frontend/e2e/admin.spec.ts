@@ -212,12 +212,12 @@ test('direct admin URL requires a signed-in administrator', async ({ page }) => 
     return route.fulfill({ json: [] })
   })
   await page.goto('/admin')
-  await expect(page.getByRole('heading', { name: 'Admin sign-in' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Log in', exact: true })).toBeVisible()
   await page.evaluate(() => localStorage.setItem('dabba-session-token', 'fixture-session'))
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Administrator access is required' })).toBeVisible()
   await page.getByRole('button', { name: 'Switch to an administrator account' }).click()
-  await expect(page.getByRole('heading', { name: 'Admin sign-in' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Log in', exact: true })).toBeVisible()
   expect(adminRequests).toBe(0)
 })
 
@@ -227,9 +227,11 @@ test('admin signs in, revokes a session, monitors tasks and returns to sign-in',
     const request = route.request()
     const url = new URL(request.url())
     const path = url.pathname
-    if (path.endsWith('/admin/login')) {
-      if (request.postDataJSON().email !== owner.email) return route.fulfill({ status: 401, json: { error: { message: 'Invalid administrator email or password' } } })
-      return route.fulfill({ json: { user: owner, token: 'admin-fixture-session' } })
+    if (path.endsWith('/identity/login')) {
+      const { email, password } = request.postDataJSON()
+      if (password !== 'fixture-password') return route.fulfill({ status: 401, json: { error: { message: 'Invalid email or password' } } })
+      const user = email === owner.email ? owner : member
+      return route.fulfill({ json: { user, token: `${user.role}-fixture-session` } })
     }
     if (path.endsWith('/admin/overview')) {
       return route.fulfill({ json: { accounts: { total: 2, admins: 1, suspended: 0 }, activeSessions: Number(active), tasks: [] } })
@@ -256,12 +258,18 @@ test('admin signs in, revokes a session, monitors tasks and returns to sign-in',
   })
 
   await page.goto('/admin/login')
-  const signIn = page.getByRole('button', { name: 'Sign in as administrator' })
+  await expect(page).toHaveURL(/\/admin$/)
+  const signIn = page.getByRole('button', { name: 'Log in', exact: true })
   await page.getByLabel('Email', { exact: true }).fill(member.email)
+  await page.getByLabel('Password', { exact: true }).fill('incorrect')
+  await signIn.click()
+  await expect(page.getByRole('alert')).toContainText('Invalid email or password')
   await page.getByLabel('Password', { exact: true }).fill('fixture-password')
   await signIn.click()
-  await expect(page.getByRole('alert')).toContainText('Invalid administrator email or password')
+  await expect(page.getByRole('heading', { name: 'Administrator access is required' })).toBeVisible()
+  await page.getByRole('button', { name: 'Switch to an administrator account' }).click()
   await page.getByLabel('Email', { exact: true }).fill(owner.email)
+  await page.getByLabel('Password', { exact: true }).fill('fixture-password')
   await signIn.click()
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
   await expect(page).toHaveURL(/\/admin$/)
@@ -274,6 +282,6 @@ test('admin signs in, revokes a session, monitors tasks and returns to sign-in',
   await page.getByLabel('Task status').selectOption('failed')
   await expect(page.getByText('No tasks match the selected status.')).toBeVisible()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Admin sign-in' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Log in', exact: true })).toBeVisible()
   await expect.poll(() => page.evaluate(() => localStorage.getItem('dabba-session-token'))).toBeNull()
 })

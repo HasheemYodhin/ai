@@ -149,10 +149,10 @@ export class ApiClient {
     return data
   }
 
-  async login(email: string, password: string, admin = false): Promise<{ user: PlatformUser; token: string }> {
+  async login(email: string, password: string): Promise<{ user: PlatformUser; token: string }> {
     let response: Response
     try {
-      response = await fetch(`${this.baseUrl}/v1/platform/${admin ? 'admin' : 'identity'}/login`, {
+      response = await fetch(`${this.baseUrl}/v1/platform/identity/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),

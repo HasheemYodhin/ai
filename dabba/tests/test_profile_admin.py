@@ -121,7 +121,10 @@ def test_admin_access_lifecycle_and_audit(workspace):
             assert client.get(accounts, headers=member_headers).status_code == (200 if action == "promote" else 403)
     assert client.patch(target, headers=owner_headers, json={"action": "reactivate"}).status_code == 204
 
-    audit = client.get(f"{ADMIN}/activity", headers=owner_headers).json()["events"]
+    audit = [
+        event for event in client.get(f"{ADMIN}/activity", headers=owner_headers).json()["events"]
+        if event["action"] != "admin.login"
+    ]
     assert [event["action"] for event in audit] == ["admin.reactivate", "admin.suspend", "admin.demote", "admin.promote"]
     assert all(event["actor"] == owner["email"] and event["target"] == member["email"] for event in audit)
     TaskOrchestrator(identity.store).create("fixture", {}, user_id=member["id"])
@@ -130,16 +133,16 @@ def test_admin_access_lifecycle_and_audit(workspace):
     assert overview["tasks"] == [{"status": "queued", "total": 1}]
 
 
-def test_dedicated_admin_login_and_session_management(workspace):
+def test_shared_login_and_admin_session_management(workspace):
     client, identity, owner, member = workspace
     member_headers = sign_in(client, member["email"])
-    for email, password in ((member["email"], PASSWORD), (owner["email"], "wrong"), ("missing@example.test", PASSWORD)):
-        failure = client.post(f"{ADMIN}/login", json={"email": email, "password": password})
+    for email, password in ((owner["email"], "wrong"), ("missing@example.test", PASSWORD)):
+        failure = client.post(f"{IDENTITY}/login", json={"email": email, "password": password})
         assert failure.status_code == 401
-        assert failure.json()["error"]["message"] == "Invalid administrator email or password"
+        assert failure.json()["error"]["message"] == "Invalid email or password"
     assert identity.store.fetchone("SELECT COUNT(*) AS count FROM sessions")["count"] == 1
 
-    login = client.post(f"{ADMIN}/login", json={"email": owner["email"], "password": PASSWORD})
+    login = client.post(f"{IDENTITY}/login", json={"email": owner["email"], "password": PASSWORD})
     assert login.status_code == 200 and login.headers["cache-control"] == "no-store"
     headers = {"Authorization": f"Bearer {login.json()['token']}"}
     path = f"{ADMIN}/sessions"
@@ -148,7 +151,7 @@ def test_dedicated_admin_login_and_session_management(workspace):
     rows = {item["email"]: item for item in client.get(path, headers=headers).json()["sessions"]}
     session = rows[member["email"]]
     assert set(session) == {"id", "userId", "email", "createdAt", "lastSeenAt", "expiresAt"}
-    assert login.json()["expiresAt"] - rows[owner["email"]]["createdAt"] == 12 * 3600 * 1000
+    assert client.post(f"{ADMIN}/login", headers=headers).status_code == 404
     assert client.delete(f"{path}/{session['id']}", headers=member_headers).status_code == 403
     assert client.delete(f"{path}/{rows[owner['email']]['id']}", headers=headers).status_code == 409
     second_session = sign_in(client, member["email"])
@@ -289,7 +292,7 @@ def test_local_demo_sign_in_is_isolated_and_read_only(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         IdentityService.hash_password(DEMO_PASSWORD)
     with TestClient(create_demo_app(tmp_path), base_url="http://127.0.0.1") as client:
-        login = client.post(f"{ADMIN}/login", json={"email": DEMO_EMAIL, "password": DEMO_PASSWORD})
+        login = client.post(f"{IDENTITY}/login", json={"email": DEMO_EMAIL, "password": DEMO_PASSWORD})
         assert login.status_code == 200 and login.json()["user"]["role"] == "admin"
         headers = {"Authorization": f"Bearer {login.json()['token']}"}
         assert client.get(f"{ADMIN}/health", headers=headers).status_code == 200

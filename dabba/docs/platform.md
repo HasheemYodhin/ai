@@ -50,10 +50,9 @@ pixels, and available only through the signed-in user's profile endpoint. The
 server accepts still JPEG, PNG, and WebP files up to 5 MB.
 
 Administrators can open **Admin site** from the workspace sidebar or navigate to
-`/admin`. Signed-out users see the administrator sign-in form, also available at
-`/admin/login`. It uses existing Dabba credentials, issues a 12-hour session,
-and requires an active administrator account. The first account created on an
-empty installation has the administrator role.
+`/admin`. Signed-out users see the regular Dabba login form. Opening the admin
+site requires an active administrator account. The first account created on
+an empty installation has the administrator role.
 
 - **Overview** shows installation-wide account, active session, and background task counts.
 - **Accounts** supports search, role changes, suspension, and reactivation for
@@ -94,7 +93,7 @@ empty installation has the administrator role.
   is marked as stale. Administrators need a working session to open the view.
   The existing `/ready` endpoint provides a basic platform storage check
   for monitors outside the admin console.
-- **Audit log** records sign-ins through the administrator form, session
+- **Audit log** records administrator sign-ins, session
   revocations, and changes to account access.
 - **Providers** lists model-provider observations, outcomes, and response times.
 - **Scheduled jobs** lists installation-wide scheduled skills and Cowork jobs
