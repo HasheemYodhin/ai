@@ -6,12 +6,14 @@ import base64
 import binascii
 import asyncio
 import contextlib
+from io import BytesIO
+import os
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from dabba.platform import (
     AgentDefinitionService,
@@ -32,7 +34,16 @@ from dabba.platform import (
     VerificationService,
     WorktreeService,
 )
+from dabba.platform.core import get_platform_data_dir, utc_ms
+from dabba.platform import admin
+from dabba.platform.database_monitor import database_snapshot
+from dabba.platform.services import TASK_STATES
 from dabba.platform.provider_gateway import ProviderGateway
+from dabba.platform.skill_import import (
+    SkillImportError,
+    fetch_skill_markdown,
+    parse_skill_markdown,
+)
 
 
 class SignupRequest(BaseModel):
@@ -44,6 +55,46 @@ class SignupRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str
     password: str
+
+
+class ProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    bio: str = Field(max_length=280)
+    jobTitle: Optional[str] = Field(default=None, max_length=80)
+    location: Optional[str] = Field(default=None, max_length=80)
+    avatarColor: Optional[str] = Field(default=None, max_length=16)
+
+
+class AccountAccessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["promote", "demote", "suspend", "reactivate"]
+
+
+MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
+
+
+def _normalize_profile_photo(data: bytes) -> bytes:
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as source:
+            if source.width * source.height > 16_000_000:
+                raise ValueError("Photo exceeds 16 megapixels")
+            if getattr(source, "is_animated", False):
+                raise ValueError("Choose a still photo")
+            image = ImageOps.fit(ImageOps.exif_transpose(source), (256, 256)).convert(
+                "RGBA"
+            )
+            output = BytesIO()
+            image.save(output, format="WEBP", quality=86)
+            return output.getvalue()
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError(
+            "Choose a valid JPEG, PNG or WebP photo under 16 megapixels"
+        ) from exc
 
 
 class TaskCreateRequest(BaseModel):
@@ -237,6 +288,11 @@ class SkillPackageCreateRequest(BaseModel):
     script: Optional[str] = None
 
 
+class SkillImportRequest(BaseModel):
+    url: Optional[str] = Field(default=None, max_length=2048)
+    content: Optional[str] = Field(default=None, max_length=512 * 1024)
+
+
 class SkillPackageUpdateRequest(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
@@ -291,9 +347,11 @@ class ScheduledSkillCreateRequest(BaseModel):
     name: str
     skillName: str
     instructions: str
+    model: Optional[str] = None
     cadence: str = "daily"
     intervalMinutes: Optional[int] = None
     timeOfDay: Optional[str] = "09:00"
+    timeZone: str = Field(default="UTC", max_length=64)
     weekdays: List[int] = Field(default_factory=list)
     enabled: bool = True
     nextRunAt: Optional[int] = None
@@ -303,9 +361,11 @@ class ScheduledSkillUpdateRequest(BaseModel):
     name: Optional[str] = None
     skillName: Optional[str] = None
     instructions: Optional[str] = None
+    model: Optional[str] = None
     cadence: Optional[str] = None
     intervalMinutes: Optional[int] = None
     timeOfDay: Optional[str] = None
+    timeZone: Optional[str] = Field(default=None, max_length=64)
     weekdays: Optional[List[int]] = None
     enabled: Optional[bool] = None
     nextRunAt: Optional[int] = None
@@ -327,8 +387,18 @@ def _bearer(authorization: Optional[str]) -> str:
     return authorization.split(" ", 1)[1].strip()
 
 
-def create_platform_router() -> APIRouter:
-    router = APIRouter(prefix="/v1/platform", tags=["platform"])
+def create_platform_router(model_engine: Optional[object] = None) -> APIRouter:
+    @contextlib.asynccontextmanager
+    async def platform_lifespan(_app):
+        await start_scheduler()
+        try:
+            yield
+        finally:
+            await stop_scheduler()
+
+    router = APIRouter(
+        prefix="/v1/platform", tags=["platform"], lifespan=platform_lifespan
+    )
     tasks = TaskOrchestrator()
     approvals = ApprovalService()
     identity = IdentityService()
@@ -348,7 +418,9 @@ def create_platform_router() -> APIRouter:
     agent_definitions = AgentDefinitionService()
     skill_packages = SkillPackageService()
     scheduler_task: Optional[asyncio.Task[Any]] = None
+    scheduler_check: Dict[str, Any] = {"status": "starting", "checkedAt": None}
     background_tasks: set[asyncio.Task[Any]] = set()
+    low_memory = os.getenv("DABBA_LOW_MEMORY", "").lower() in {"1", "true"}
 
     def launch(coro: Any) -> None:
         task = asyncio.create_task(coro)
@@ -427,9 +499,10 @@ def create_platform_router() -> APIRouter:
         )
         if run["mode"] == "safe":
             from dabba.api.agent_endpoints import _get_agent_proxy
+            from dabba.api.chat_endpoints import _generate_response
 
-            proxy = _get_agent_proxy()
-            response = proxy._get_provider_registry().chat(
+            model = selected_model or _get_agent_proxy().cli_config.default_model
+            response = _generate_response(
                 [
                     {
                         "role": "system",
@@ -437,16 +510,20 @@ def create_platform_router() -> APIRouter:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                model=selected_model,
-                effort=selected_effort,
+                model_engine,
+                model,
+                selected_effort,
             )
             if str(response).lower().startswith(("i encountered an error", "error:")):
                 raise RuntimeError(str(response))
             return response
 
         from dabba.cli.agent_proxy import AgentProxy
+        from dabba.api.agent_endpoints import _get_agent_proxy
 
-        proxy = AgentProxy()
+        shared_proxy = _get_agent_proxy()
+        shared_proxy._get_registry()
+        proxy = AgentProxy(mcp_manager=shared_proxy.mcp_manager)
         proxy.permissions.set_mode("allow")
         proxy.agent_config.require_tool_approval = False
         proxy.agent_config.max_steps = max(proxy.agent_config.max_steps, 60)
@@ -472,9 +549,9 @@ def create_platform_router() -> APIRouter:
             # the catalog made long implementation tasks both slow and prone
             # to emitting unusable tool syntax.
             preferred_fallbacks = (
-                "qwen/qwen2.5-coder-32b-instruct",
-                "deepseek-ai/deepseek-v4-flash",
-                "meta/llama-3.1-8b-instruct",
+                "poolside/laguna-xs-2.1",
+                "nvidia/nemotron-3.5-lightning-30b-a3b",
+                "minimaxai/minimax-m3.1-flash",
             )
             available = []
             for info in provider_registry.list_all_models():
@@ -525,6 +602,30 @@ def create_platform_router() -> APIRouter:
 
             loop.llm_generate = generate_with_retry
 
+            from dabba.agent.mcp_client import McpInvocationApprovals, connector_action
+            from dabba.agent.tool_registry import tool_execution_policy
+
+            connector_grants = McpInvocationApprovals()
+
+            def can_dispatch(
+                name: str, call_id: str, arguments: Dict[str, Any]
+            ) -> bool:
+                return not name.startswith("mcp__") or connector_grants.consume(
+                    name, call_id, arguments
+                )
+
+            async def gated_events(prompt_text):
+                async with contextlib.aclosing(loop.stream_chat(prompt_text)) as events:
+                    while True:
+                        token = tool_execution_policy.set(can_dispatch)
+                        try:
+                            event = await anext(events)
+                        except StopAsyncIteration:
+                            return
+                        finally:
+                            tool_execution_policy.reset(token)
+                        yield event
+
             async def execute_with_activity(turn_prompt: str) -> str:
                 responses: list[str] = []
                 last_work_event = ""
@@ -559,7 +660,8 @@ def create_platform_router() -> APIRouter:
                 last_mutation_index = -1
                 last_verification_index = -1
                 event_index = 0
-                async for chunk in loop.stream_chat(turn_prompt):
+                connector_grants.revoke_pending()
+                async for chunk in gated_events(turn_prompt):
                     current = tasks.get(run["taskId"])
                     if current["status"] == "cancelled":
                         raise RuntimeError("Task was cancelled")
@@ -585,6 +687,63 @@ def create_platform_router() -> APIRouter:
                     elif kind == "tool_call" and isinstance(data, dict):
                         last_work_event = "tool_call"
                         tool_name = str(data.get("name") or "tool")
+                        arguments = _cowork_tool_summary(data.get("arguments"))
+                        if tool_name.startswith("mcp__") and tool_name.count("__") >= 2:
+                            metadata = shared_proxy.mcp_manager.list_tools().get(
+                                tool_name
+                            )
+                            action = connector_action(
+                                tool_name, data.get("arguments"), metadata
+                            )
+                            fingerprint = action.pop("fingerprint")
+                            effect = (metadata or {}).get("effect", "unknown")
+                            if effect != "read" and cowork.connector_action_authorized(
+                                item["id"], run["userId"], fingerprint
+                            ):
+                                raise RuntimeError(
+                                    "This connector action was already authorized for this assignment. Check the provider before attempting it again."
+                                )
+                            approval = approvals.request(
+                                tool_name,
+                                action,
+                                task_id=run["taskId"],
+                                user_id=run["userId"],
+                                resource=fingerprint if effect != "read" else None,
+                                ttl_seconds=180,
+                            )
+                            tasks.transition(
+                                run["taskId"],
+                                "waiting_for_approval",
+                                current_step="Waiting for connector approval",
+                            )
+                            tasks.append_event(
+                                run["taskId"],
+                                "cowork.connector.approval",
+                                {**action, "approvalId": approval["id"]},
+                            )
+                            while approval["status"] == "pending":
+                                if tasks.get(run["taskId"])["status"] == "cancelled":
+                                    raise RuntimeError("Task was cancelled")
+                                await asyncio.sleep(0.5)
+                                approval = approvals.get(approval["id"])
+                            if approval["status"] != "approved":
+                                message = "Connector approval was denied or expired. No request reached the provider."
+                                tasks.append_event(
+                                    run["taskId"],
+                                    "cowork.tool.finished",
+                                    {
+                                        "tool": tool_name,
+                                        "success": False,
+                                        "error": message,
+                                    },
+                                )
+                                raise RuntimeError(message)
+                            if tasks.get(run["taskId"])["status"] == "cancelled":
+                                raise RuntimeError("Task was cancelled")
+                            connector_grants.grant(
+                                tool_name, str(data.get("call_id") or ""), fingerprint
+                            )
+                            arguments = action
                         tasks.transition(
                             run["taskId"],
                             "running",
@@ -595,9 +754,7 @@ def create_platform_router() -> APIRouter:
                             "cowork.tool.started",
                             {
                                 "tool": tool_name,
-                                "arguments": _cowork_tool_summary(
-                                    data.get("arguments")
-                                ),
+                                "arguments": arguments,
                             },
                         )
                     elif kind == "tool_result" and isinstance(data, dict):
@@ -624,6 +781,9 @@ def create_platform_router() -> APIRouter:
                             {
                                 "tool": tool_name,
                                 "success": success,
+                                "result": str(data.get("output") or "")[:220]
+                                if success and tool_name.startswith("mcp__")
+                                else None,
                                 "error": str(data.get("error") or "")[:500] or None,
                             },
                         )
@@ -735,39 +895,65 @@ def create_platform_router() -> APIRouter:
         finally:
             proxy.close()
 
-    def execute_skill(instructions: str) -> str:
-        from dabba.api.agent_endpoints import _get_agent_proxy
+    def skill_executor_for(run: Dict[str, Any]) -> Callable[[str], str]:
+        """Executor for one run: uses the schedule's own model (not the server's
+        tiny default) and a prompt that carries today's date and earlier results."""
+        schedule = scheduled_skills.get(run["scheduleId"], run["userId"])
+        prompt = scheduled_skills.prompt_with_context(
+            schedule, run["userId"], run["id"]
+        )
+        return lambda _instructions: execute_skill(prompt, schedule.get("model"))
 
-        proxy = _get_agent_proxy()
-        return proxy._get_provider_registry().chat(
+    def execute_skill(instructions: str, model: Optional[str] = None) -> str:
+        from dabba.api.agent_endpoints import _get_agent_proxy
+        from dabba.api.chat_endpoints import _generate_response
+
+        selected = model or _get_agent_proxy().cli_config.default_model
+        return _generate_response(
             [
                 {"role": "system", "content": instructions},
                 {
                     "role": "user",
                     "content": "Run this scheduled skill now and return its result.",
                 },
-            ]
+            ],
+            model_engine,
+            selected,
         )
 
     async def scheduler_loop() -> None:
         while True:
+            if low_memory and background_tasks:
+                scheduler_check.update(status="busy", checkedAt=utc_ms())
+                await asyncio.sleep(30)
+                continue
+            healthy = True
             try:
-                due_runs = await asyncio.to_thread(scheduled_skills.dispatch_due)
-                for run in due_runs:
+                await asyncio.to_thread(scheduled_skills.dispatch_due)
+                queued_runs = await asyncio.to_thread(
+                    scheduled_skills.queued_runs, 1 if low_memory else 25
+                )
+                for run in queued_runs:
                     launch(
                         asyncio.to_thread(
                             scheduled_skills.execute,
                             run["id"],
                             run["userId"],
-                            execute_skill,
+                            skill_executor_for(run),
                         )
                     )
             except Exception:
                 # Individual dispatch failures are retained by the durable task layer;
                 # the scheduler itself must stay alive for later schedules.
-                pass
+                healthy = False
             try:
-                due_cowork = await asyncio.to_thread(cowork.dispatch_due_schedules)
+                due_cowork = (
+                    []
+                    if low_memory and background_tasks
+                    else await asyncio.to_thread(
+                        cowork.dispatch_due_schedules, 1 if low_memory else 25
+                    )
+                )
                 for run in due_cowork:
                     launch(
                         asyncio.to_thread(
@@ -778,21 +964,22 @@ def create_platform_router() -> APIRouter:
                         )
                     )
             except Exception:
-                pass
+                healthy = False
+            scheduler_check.update(
+                status="running" if healthy else "degraded", checkedAt=utc_ms()
+            )
             await asyncio.sleep(30)
 
-    @router.on_event("startup")
     async def start_scheduler() -> None:
         nonlocal scheduler_task
         # Background Cowork workers do not survive a process restart. Release
         # their durable rows before serving requests, otherwise VS Code and
         # the web app only show a permanently-running task with no Stop or
         # Continue path.
-        cowork.recover_orphaned_runs()
+        await asyncio.to_thread(cowork.recover_orphaned_runs)
         if scheduler_task is None or scheduler_task.done():
             scheduler_task = asyncio.create_task(scheduler_loop())
 
-    @router.on_event("shutdown")
     async def stop_scheduler() -> None:
         nonlocal scheduler_task
         if scheduler_task:
@@ -809,6 +996,11 @@ def create_platform_router() -> APIRouter:
         if not user:
             raise HTTPException(status_code=401, detail="Session is invalid or expired")
         return user
+
+    def verified_user(
+        request: Request, authorization: Optional[str] = Header(default=None)
+    ) -> Dict[str, Any]:
+        return getattr(request.state, "dabba_user", None) or current_user(authorization)
 
     @router.get("/capabilities")
     async def capabilities():
@@ -1066,6 +1258,12 @@ def create_platform_router() -> APIRouter:
         authorization: Optional[str] = Header(default=None),
     ):
         user = current_user(authorization)
+        if low_memory and background_tasks:
+            raise HTTPException(
+                status_code=429,
+                detail="Another background job is running. Try again when it finishes.",
+                headers={"Retry-After": "10"},
+            )
         try:
             run = cowork.dispatch(
                 item_id,
@@ -1151,6 +1349,27 @@ def create_platform_router() -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @router.post("/skills/import", status_code=201)
+    async def import_skill_package(
+        body: SkillImportRequest,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        """Create a skill from a SKILL.md file, given as text or an https link."""
+        user = current_user(authorization)
+        try:
+            if body.content and body.content.strip():
+                text = body.content
+            elif body.url and body.url.strip():
+                text = await asyncio.to_thread(fetch_skill_markdown, body.url)
+            else:
+                raise SkillImportError("Paste a SKILL.md link or choose a file")
+            name, description, instructions = parse_skill_markdown(text)
+        except SkillImportError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return skill_packages.create(
+            user["id"], name, instructions, description=description
+        )
+
     @router.patch("/skills/{skill_id}")
     async def update_skill_package(
         skill_id: str,
@@ -1179,9 +1398,9 @@ def create_platform_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="Skill not found") from exc
 
     @router.post("/skills/match")
-    async def match_skill_package(
+    def match_skill_package(
         body: SkillMatchRequest,
-        authorization: Optional[str] = Header(default=None),
+        user: Dict[str, Any] = Depends(verified_user),
     ):
         """
         Best-matching skill for a free-text message, by relevance — lets the
@@ -1189,7 +1408,6 @@ def create_platform_router() -> APIRouter:
         user to pick one manually every time. Returns {"skill": null} when
         nothing scores highly enough to be a confident match.
         """
-        user = current_user(authorization)
         return {"skill": skill_packages.find_matching(user["id"], body.message)}
 
     @router.get("/agent-definitions")
@@ -1327,6 +1545,61 @@ def create_platform_router() -> APIRouter:
         user = current_user(authorization)
         return {"schedules": scheduled_skills.list(user["id"])}
 
+    @router.post("/scheduled-skills/next-run")
+    async def preview_scheduled_skill_time(
+        body: ScheduledSkillCreateRequest,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        current_user(authorization)
+        try:
+            scheduled_skills._validate(
+                body.name,
+                body.instructions,
+                body.cadence,
+                body.intervalMinutes,
+                body.timeOfDay,
+                body.weekdays,
+            )
+            scheduled_skills._time_zone(body.timeZone)
+            return {
+                "nextRunAt": scheduled_skills._next_run(
+                    body.cadence,
+                    utc_ms(),
+                    body.intervalMinutes,
+                    body.timeOfDay,
+                    body.weekdays,
+                    body.timeZone,
+                )
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/scheduled-skills/preview")
+    async def preview_scheduled_skill(
+        body: ScheduledSkillCreateRequest,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        user = current_user(authorization)
+        if not body.instructions.strip():
+            raise HTTPException(
+                status_code=400, detail="Enter instructions to run a preview."
+            )
+        prompt = scheduled_skills.prompt_with_context(
+            {"instructions": body.instructions.strip()}, user["id"]
+        )
+        try:
+            content = await asyncio.to_thread(execute_skill, prompt, body.model)
+        except Exception as exc:
+            from dabba.platform.provider_gateway import normalize_provider_error
+
+            failure = normalize_provider_error(exc, model=body.model)
+            raise HTTPException(status_code=502, detail=str(failure)) from exc
+        if not content.strip():
+            raise HTTPException(
+                status_code=502, detail="The model returned an empty preview."
+            )
+        return {"content": content}
+
     @router.post("/scheduled-skills", status_code=201)
     async def create_scheduled_skill(
         body: ScheduledSkillCreateRequest,
@@ -1342,9 +1615,11 @@ def create_platform_router() -> APIRouter:
                 cadence=body.cadence,
                 interval_minutes=body.intervalMinutes,
                 time_of_day=body.timeOfDay,
+                time_zone=body.timeZone,
                 weekdays=body.weekdays,
                 enabled=body.enabled,
                 next_run_at=body.nextRunAt,
+                model=body.model,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1382,11 +1657,20 @@ def create_platform_router() -> APIRouter:
         authorization: Optional[str] = Header(default=None),
     ):
         user = current_user(authorization)
+        if low_memory and background_tasks:
+            raise HTTPException(
+                status_code=429,
+                detail="Another background job is running. Try again when it finishes.",
+                headers={"Retry-After": "10"},
+            )
         try:
             run = scheduled_skills.dispatch(schedule_id, user["id"])
             launch(
                 asyncio.to_thread(
-                    scheduled_skills.execute, run["id"], user["id"], execute_skill
+                    scheduled_skills.execute,
+                    run["id"],
+                    user["id"],
+                    skill_executor_for(run),
                 )
             )
             return run
@@ -1409,8 +1693,18 @@ def create_platform_router() -> APIRouter:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Schedule not found") from exc
 
+    @router.get("/usage")
+    def usage_summary(user: Dict[str, Any] = Depends(verified_user)):
+        """The signed-in user's token usage, totalled per model."""
+        from dabba.api.conversations_endpoints import conversation_usage_counts
+
+        return {
+            **tasks.usage_summary(user["id"]),
+            **conversation_usage_counts(user["id"]),
+        }
+
     @router.post("/identity/signup", status_code=201)
-    async def signup(body: SignupRequest):
+    def signup(body: SignupRequest):
         try:
             user = identity.signup(body.name, body.email, body.password)
             session = identity.login(body.email, body.password)
@@ -1419,18 +1713,208 @@ def create_platform_router() -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/identity/login")
-    async def login(body: LoginRequest):
+    def login(body: LoginRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
         try:
             return identity.login(body.email, body.password)
         except ValueError as exc:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
 
     @router.get("/identity/me")
-    async def me(authorization: Optional[str] = Header(default=None)):
-        return current_user(authorization)
+    async def me(
+        request: Request,
+        response: Response,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return getattr(request.state, "dabba_user", None) or current_user(authorization)
+
+    @router.patch("/identity/me")
+    async def update_profile(
+        body: ProfileUpdateRequest,
+        request: Request,
+        response: Response,
+        authorization: Optional[str] = Header(default=None),
+    ):
+        user = getattr(request.state, "dabba_user", None) or current_user(authorization)
+        try:
+            profile = await asyncio.to_thread(
+                identity.update_profile,
+                user["id"],
+                body.name,
+                body.bio,
+                job_title=body.jobTitle,
+                location=body.location,
+                avatar_color=body.avatarColor,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        response.headers["Cache-Control"] = "no-store"
+        return profile
+
+    @router.get("/identity/me/photo")
+    def get_profile_photo(user: Dict[str, Any] = Depends(verified_user)):
+        photo = identity.profile_photo(user["id"])
+        if photo is None:
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        return Response(
+            photo,
+            media_type="image/webp",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @router.put("/identity/me/photo", status_code=204)
+    async def put_profile_photo(
+        request: Request, user: Dict[str, Any] = Depends(verified_user)
+    ):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_PROFILE_PHOTO_BYTES:
+                raise HTTPException(status_code=413, detail="Choose a photo up to 5 MB")
+            data.extend(chunk)
+        try:
+            photo = await asyncio.to_thread(_normalize_profile_photo, data)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await asyncio.to_thread(identity.set_profile_photo, user["id"], photo)
+        return Response(status_code=204)
+
+    @router.delete("/identity/me/photo", status_code=204)
+    def remove_profile_photo(user: Dict[str, Any] = Depends(verified_user)):
+        identity.set_profile_photo(user["id"], None)
+        return Response(status_code=204)
+
+    def administrator(
+        response: Response, user: Dict[str, Any] = Depends(verified_user)
+    ):
+        if user["role"] != "admin":
+            raise HTTPException(
+                status_code=403, detail="Administrator access is required"
+            )
+        response.headers["Cache-Control"] = "no-store"
+        return user
+
+    @router.get("/admin/overview", dependencies=[Depends(administrator)])
+    def admin_overview():
+        return admin.overview(identity.store)
+
+    @router.get("/admin/database", dependencies=[Depends(administrator)])
+    def admin_database():
+        from dabba.api.conversations_endpoints import DB_PATH
+
+        return database_snapshot(identity.store, DB_PATH)
+
+    @router.get("/admin/operations", dependencies=[Depends(administrator)])
+    def admin_operations(request: Request):
+        state = request.app.state
+        database = admin_database()
+        return {
+            "database": database,
+            "backend": {
+                "version": request.app.version,
+                "localModelLoaded": getattr(state.model_engine, "model", None)
+                is not None,
+                "resources": state.runtime_monitor.resources(get_platform_data_dir()),
+                **state.runtime_monitor.snapshot(),
+            },
+        }
+
+    @router.get("/admin/providers", dependencies=[Depends(administrator)])
+    def admin_providers(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
+        return admin.list_providers(identity.store, offset, limit)
+
+    @router.get("/admin/schedules", dependencies=[Depends(administrator)])
+    def admin_schedules(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
+        return admin.list_schedules(identity.store, offset, limit)
+
+    @router.get("/admin/health", dependencies=[Depends(administrator)])
+    async def admin_platform_health(request: Request):
+        database = await asyncio.to_thread(admin_database)
+        scheduler = (
+            dict(scheduler_check)
+            if scheduler_task and not scheduler_task.done()
+            else {
+                "status": "stopped",
+                "checkedAt": scheduler_check["checkedAt"],
+            }
+        )
+        return {
+            "version": request.app.version,
+            "checkedAt": utc_ms(),
+            "database": {"engine": database["engine"], "status": database["status"]},
+            "scheduler": scheduler,
+            "backgroundTasks": len(background_tasks),
+        }
+
+    @router.get("/admin/accounts", dependencies=[Depends(administrator)])
+    def admin_accounts(
+        search: str = Query("", max_length=120),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(25, ge=1, le=100),
+    ):
+        return admin.list_accounts(identity.store, search, offset, limit)
+
+    @router.get("/admin/activity", dependencies=[Depends(administrator)])
+    def admin_activity(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
+        return admin.list_activity(identity.store, offset, limit)
+
+    @router.get("/admin/sessions", dependencies=[Depends(administrator)])
+    def admin_sessions(
+        offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)
+    ):
+        return admin.list_sessions(identity.store, offset, limit)
+
+    @router.delete("/admin/sessions/{session_id}", status_code=204)
+    def admin_session_revoke(
+        session_id: str, user: Dict[str, Any] = Depends(administrator)
+    ):
+        try:
+            admin.revoke_session(identity.store, user["id"], session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Session not found") from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @router.get("/admin/tasks", dependencies=[Depends(administrator)])
+    def admin_tasks(
+        status: str = Query("", max_length=32),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(25, ge=1, le=100),
+    ):
+        if status and status not in TASK_STATES:
+            raise HTTPException(status_code=422, detail="Choose a valid task status")
+        return admin.list_tasks(identity.store, status, offset, limit)
+
+    @router.patch("/admin/accounts/{account_id}", status_code=204)
+    def admin_account_access(
+        account_id: str,
+        body: AccountAccessRequest,
+        user: Dict[str, Any] = Depends(administrator),
+    ):
+        try:
+            admin.change_access(identity.store, user["id"], account_id, body.action)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Account not found") from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     @router.post("/identity/logout")
-    async def logout(authorization: Optional[str] = Header(default=None)):
+    def logout(authorization: Optional[str] = Header(default=None)):
         identity.logout(_bearer(authorization))
         return {"ok": True}
 
@@ -1449,6 +1933,12 @@ def create_platform_router() -> APIRouter:
             idempotency_key=body.idempotencyKey,
         )
 
+    def with_task_title(task: Dict[str, Any]) -> Dict[str, Any]:
+        if task["kind"] == "cowork_agent" and not task["request"].get("title"):
+            title = cowork.task_title(task["id"], task["userId"])
+            task["request"]["title"] = title or "Cowork assignment"
+        return task
+
     @router.get("/tasks")
     async def list_tasks(
         status: Optional[str] = None,
@@ -1456,7 +1946,8 @@ def create_platform_router() -> APIRouter:
         authorization: Optional[str] = Header(default=None),
     ):
         user = current_user(authorization)
-        return {"tasks": tasks.list(user_id=user["id"], status=status, limit=limit)}
+        rows = tasks.list(user_id=user["id"], status=status, limit=limit)
+        return {"tasks": [with_task_title(task) for task in rows]}
 
     @router.get("/tasks/{task_id}")
     async def get_task(
@@ -1469,7 +1960,7 @@ def create_platform_router() -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         if task["userId"] != user["id"]:
             raise HTTPException(status_code=404, detail="Task not found")
-        return task
+        return with_task_title(task)
 
     @router.get("/tasks/{task_id}/events")
     async def task_events(
@@ -1503,7 +1994,9 @@ def create_platform_router() -> APIRouter:
     async def cancel_task(
         task_id: str, authorization: Optional[str] = Header(default=None)
     ):
-        await get_task(task_id, authorization)
+        task = await get_task(task_id, authorization)
+        if task["kind"] == "cowork_agent":
+            return with_task_title(cowork.cancel_task(task_id, task["userId"]))
         return tasks.cancel(task_id)
 
     @router.post("/tasks/{task_id}/resume")
@@ -1540,6 +2033,10 @@ def create_platform_router() -> APIRouter:
             if approval["userId"] != user["id"]:
                 raise KeyError(approval_id)
             return approvals.decide(approval_id, body.allow, user["id"])
+        except ValueError as exc:
+            raise HTTPException(
+                409, "This approval has already been resolved or expired."
+            ) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Approval not found") from exc
         except ValueError as exc:
@@ -1800,14 +2297,20 @@ def create_platform_router() -> APIRouter:
                 detail="This link doesn't point to a published artifact",
             ) from exc
         artifact = published["artifact"]
-        return FileResponse(artifact["path"], media_type=artifact["mediaType"])
+        return FileResponse(
+            artifact["path"],
+            media_type=artifact["mediaType"],
+            headers={
+                "Content-Security-Policy": "sandbox allow-scripts",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @router.put("/memory")
-    async def put_memory(
+    def put_memory(
         body: MemoryPutRequest,
-        authorization: Optional[str] = Header(default=None),
+        user: Dict[str, Any] = Depends(verified_user),
     ):
-        user = current_user(authorization)
         try:
             return memory.put(
                 body.scope,
@@ -1822,13 +2325,12 @@ def create_platform_router() -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.get("/memory")
-    async def list_memory(
+    def list_memory(
         scope: Optional[str] = None,
         workspace_id: Optional[str] = None,
         conversation_id: Optional[str] = None,
-        authorization: Optional[str] = Header(default=None),
+        user: Dict[str, Any] = Depends(verified_user),
     ):
-        user = current_user(authorization)
         return {
             "memories": memory.list(
                 scope=scope,
@@ -1839,10 +2341,7 @@ def create_platform_router() -> APIRouter:
         }
 
     @router.delete("/memory/{memory_id}", status_code=204)
-    async def delete_memory(
-        memory_id: str, authorization: Optional[str] = Header(default=None)
-    ):
-        user = current_user(authorization)
+    def delete_memory(memory_id: str, user: Dict[str, Any] = Depends(verified_user)):
         try:
             memory.delete(memory_id, user["id"])
         except KeyError as exc:

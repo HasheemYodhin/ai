@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react'
+import { useAuth } from '@/hooks/useAuth'
 import { apiClient, DEFAULT_API_URL } from '@/api/client'
+import { applyAccent, DEFAULT_ACCENT, normalizeAccent } from '@/lib/accent'
+import { normalizeDocumentTemplate, type DocumentTemplate } from '@/lib/documents/templates'
 
 /** Generation params that can be remembered per-model. */
 export interface ModelParams {
@@ -10,9 +13,12 @@ export interface ModelParams {
 }
 
 export interface AppSettings {
+  /** Accent color (hex) used for buttons, links and highlights. */
+  accentColor: string
   baseUrl: string
   apiKey: string
   model: string
+  modelPreference?: boolean
   effort: string
   temperature: number
   maxTokens: number
@@ -21,6 +27,7 @@ export interface AppSettings {
   frequencyPenalty: number
   stop: string[]
   streaming: boolean
+  documentTemplate: DocumentTemplate
   typingSpeed: number // ms delay per token on the server-side typewriter (informational)
   systemPrompt: string
   /** Remembered params keyed by model id — restored when you switch back. */
@@ -47,11 +54,13 @@ export interface AppSettings {
   contextCompactionKeepRecent: number
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
+  accentColor: DEFAULT_ACCENT,
   // Relative URLs work locally; Cloudflare Pages injects the Render URL at build time.
   baseUrl: DEFAULT_API_URL,
   apiKey: '',
-  model: 'dabba-10m',
+  model: 'dabba',
+  modelPreference: false,
   effort: 'medium',
   temperature: 0.7,
   maxTokens: 8192,
@@ -60,7 +69,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   frequencyPenalty: 0,
   stop: [],
   streaming: true,
-  typingSpeed: 10,
+  documentTemplate: 'professional',
+  typingSpeed: 0,
   systemPrompt: 'You are Dabba, a production-grade custom transformer assistant.',
   modelDefaults: {},
   defaultPermissionMode: 'ask',
@@ -76,26 +86,34 @@ interface SettingsContextType {
   settings: AppSettings
   updateSettings: (newSettings: Partial<AppSettings>) => void
   resetSettings: () => void
+  replaceSettings: (settings: AppSettings) => void
 }
 
 const SettingsContext = createContext<SettingsContextType>({
   settings: DEFAULT_SETTINGS,
   updateSettings: () => {},
   resetSettings: () => {},
+  replaceSettings: () => {},
 })
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
+  const userId = useAuth().currentUser?.id
   const [settings, setSettingsState] = useState<AppSettings>(() => {
     try {
       const stored = localStorage.getItem('dabba-settings')
       if (stored) {
         const parsed = JSON.parse(stored) as Partial<AppSettings>
         // Migrate the old hardcoded default. Explicit non-default API URLs are preserved.
+        if (parsed.model === 'dabba-10m') parsed.model = 'dabba'
         if (parsed.baseUrl === 'http://localhost:8080') parsed.baseUrl = DEFAULT_API_URL
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
+          modelPreference: parsed.modelPreference ?? Boolean(parsed.model),
           baseUrl: parsed.baseUrl || DEFAULT_API_URL,
+          // A missing or invalid saved color falls back to the default.
+          accentColor: normalizeAccent(parsed.accentColor ?? DEFAULT_ACCENT),
+          documentTemplate: normalizeDocumentTemplate(parsed.documentTemplate),
         }
       }
     } catch {
@@ -111,8 +129,21 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('dabba-settings', JSON.stringify(settings))
   }, [settings])
 
+  useEffect(() => {
+    if (!userId || settings.modelPreference) return
+    const controller = new AbortController()
+    void apiClient.fetchModels(controller.signal).then(({ defaultModel }) => {
+      if (!defaultModel || controller.signal.aborted) return
+      setSettingsState(previous => previous.modelPreference ? previous : { ...previous, model: defaultModel })
+    }).catch(() => undefined)
+    return () => controller.abort()
+  }, [settings.baseUrl, settings.apiKey, settings.modelPreference, userId])
+
+  useEffect(() => { applyAccent(settings.accentColor) }, [settings.accentColor])
+
   const updateSettings = useCallback((newSettings: Partial<AppSettings>) => {
     setSettingsState(prev => {
+      const preference = newSettings.model ? { modelPreference: true } : {}
       // Switching models: stash the current params under the old model, then
       // restore the new model's remembered params (if any).
       if (newSettings.model && newSettings.model !== prev.model) {
@@ -127,6 +158,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         return {
           ...prev,
           ...newSettings,
+          ...preference,
           modelDefaults,
           ...(restored ? {
             temperature: restored.temperature,
@@ -136,8 +168,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           } : {}),
         }
       }
-      return { ...prev, ...newSettings }
+      return { ...prev, ...newSettings, ...preference }
     })
+  }, [])
+
+  const replaceSettings = useCallback((next: AppSettings) => {
+    setSettingsState(previous => ({ ...next, modelPreference: next.modelPreference || next.model !== previous.model }))
   }, [])
 
   const resetSettings = useCallback(() => {
@@ -145,7 +181,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <SettingsContext.Provider value={{ settings, updateSettings, resetSettings }}>
+    <SettingsContext.Provider value={{ settings, updateSettings, resetSettings, replaceSettings }}>
       {children}
     </SettingsContext.Provider>
   )

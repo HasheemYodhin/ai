@@ -948,7 +948,12 @@ class AgentLoop:
             },
         )
 
-        if self.config.use_planning:
+        scope = self.config.allowed_tools or []
+        scoped_tool = (
+            scope[0] if len(scope) == 1 and scope[0].startswith("mcp__") else None
+        )
+        scoped_call_finished = False
+        if self.config.use_planning and not scoped_tool:
             plan_gen = self._stream_planning(message)
             to_send = None
             try:
@@ -978,7 +983,7 @@ class AgentLoop:
                 "max_tokens": self.config.max_tokens,
                 "temperature": self.config.temperature,
                 "top_p": self.config.top_p,
-                "tools": self._tool_dicts(),
+                "tools": [] if scoped_call_finished else self._tool_dicts(),
             }
 
             # Live token count: tokens of everything sent to the LLM this step
@@ -1011,6 +1016,20 @@ class AgentLoop:
 
             tool_calls = self.mcp_handler.parse_tool_calls(response)
             natural_response = self.mcp_handler.strip_tool_calls(response)
+            if scoped_tool:
+                if scoped_call_finished:
+                    tool_calls = []
+                else:
+                    tool_calls = [
+                        call for call in tool_calls if call.tool_name == scoped_tool
+                    ][:1]
+                    if not tool_calls:
+                        yield {
+                            "type": "text",
+                            "content": "The model did not request the selected MCP tool. No tools were dispatched.",
+                        }
+                        break
+                    natural_response = ""
 
             if natural_response.strip():
                 yield {"type": "text", "content": natural_response}
@@ -1064,6 +1083,7 @@ class AgentLoop:
                 tool_calls[: self.config.max_tool_calls_per_step]
             )
 
+            scoped_call_finished = bool(scoped_tool)
             result_text = self.mcp_handler.format_results(results)
             self.context_manager.add_entry(role="tool", content=result_text)
 

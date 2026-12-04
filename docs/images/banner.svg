@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="Dabba AI — one workspace for chat, code and automation">
+  <defs>
+    <linearGradient id="hero" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffd2bd"/>
+      <stop offset="45%" stop-color="#ff6a2b"/>
+      <stop offset="100%" stop-color="#b33410"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a7f3d0"/><stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="purple" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f3e8ff"/><stop offset="100%" stop-color="#7e22ce"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#cffafe"/><stop offset="100%" stop-color="#0369a1"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#7a2408" flood-opacity="0.25"/>
+    </filter>
+  </defs>
+
+  <!-- White card on the left, orange hero on the right, like the live landing page -->
+  <rect width="1200" height="300" rx="24" fill="#f4f3f1"/>
+  <rect x="8" y="8" width="1184" height="284" rx="20" fill="#ffffff"/>
+  <rect x="640" y="20" width="540" height="260" rx="18" fill="url(#hero)"/>
+
+  <!-- Logo mark -->
+  <g transform="translate(78 78)">
+    <ellipse cx="0" cy="-12" rx="16" ry="6" fill="url(#cyan)"/>
+    <ellipse cx="0" cy="0" rx="18" ry="7" fill="url(#purple)"/>
+    <ellipse cx="0" cy="13" rx="16" ry="6" fill="url(#green)"/>
+  </g>
+  <text x="104" y="87" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" fill="#141414">Dabba</text>
+
+  <text x="56" y="200" font-family="Helvetica Neue, Segoe UI, Arial, sans-serif" font-size="120" font-weight="800" letter-spacing="-6" fill="#141414">Dabba</text>
+  <text x="404" y="132" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="36" font-weight="600" fill="#cf4419">AI</text>
+  <text x="60" y="250" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="20" fill="#56554f">One workspace for chat, code and automation.</text>
+
+  <!-- Floating cards on the hero -->
+  <g filter="url(#shadow)">
+    <rect x="680" y="60" width="270" height="44" rx="22" fill="#ffffff"/>
+    <circle cx="704" cy="82" r="11" fill="#cf4419"/>
+    <path d="M699 82 l4 4 l7 -8" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <text x="724" y="88" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#141414">Explain this stack trace</text>
+
+    <rect x="980" y="44" width="176" height="110" rx="16" fill="#ffffff"/>
+    <text x="998" y="70" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="11" letter-spacing="1.5" fill="#56554f">— CHOOSE FROM</text>
+    <text x="996" y="118" font-family="Helvetica Neue, Segoe UI, Arial, sans-serif" font-size="46" font-weight="800" fill="#141414">43</text>
+    <text x="998" y="140" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#56554f">models · 8 providers</text>
+
+    <rect x="700" y="130" width="260" height="44" rx="22" fill="#ffffff"/>
+    <circle cx="724" cy="152" r="11" fill="#3b6cf6"/>
+    <path d="M719 152 l4 4 l7 -8" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <text x="744" y="158" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#141414">Draft the weekly report</text>
+
+    <rect x="900" y="190" width="256" height="70" rx="16" fill="#ffffff"/>
+    <text x="920" y="218" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#141414">Weekly status report</text>
+    <text x="920" y="242" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#56554f">Mondays at 9:00 · Scheduled</text>
+    <rect x="1088" y="228" width="54" height="22" rx="11" fill="#141414"/>
+    <text x="1100" y="244" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#ffffff">Done</text>
+  </g>
+</svg>

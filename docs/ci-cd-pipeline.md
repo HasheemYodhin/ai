@@ -59,7 +59,7 @@ summary       (always runs, reports every stage's result)
 
 | Job | What it does |
 | --- | --- |
-| `format-check` | `black --check`, `ruff format --check`, `ruff check` against `dabba/`. |
+| `format-check` | `ruff format --check` and `ruff check --select E4,E7,E9,F` against `dabba/`. |
 | `backend` | Compiles `dabba/`, runs the non-model pytest suite with JUnit + coverage output, uploads both as artifacts. |
 | `model` | Runs the torch-based model/training/RAG tests (heavier deps from `requirements.txt`). Not a dependency of `docker-build` — mirrors the pre-existing convention that this suite is isolated from the release path. |
 | `frontend` | `npm run lint`, `npm audit --audit-level=high`, `vitest` (JUnit output), `npm run build`, Playwright e2e. |
@@ -185,7 +185,7 @@ have `@vitest/coverage-v8` installed — see "Known gaps" below.
 
 | Symptom | Likely cause |
 | --- | --- |
-| `format-check` fails with many `black`/`ruff format` diffs | Pre-existing formatting debt (142/177 files as of this writing) — this task did not bulk-reformat the codebase (out of scope; would be a large, unrelated diff). Run `black dabba && ruff format dabba` in a dedicated PR to clear it. |
+| `format-check` reports formatting differences | Install the Ruff version pinned in `.github/workflows/platform-ci.yml`, run `ruff format dabba`, and review the diff. |
 | `frontend` fails at "Lint (eslint)" with `eslint: not found` | `eslint` is referenced by `npm run lint` but is not currently a `devDependency` in `frontend/package.json`. Add `eslint` + a flat config (`eslint.config.js`) as a dedicated frontend change. |
 | `frontend` fails `npm audit --audit-level=high` | Real vulnerable transitive deps (e.g. `dompurify`, `postcss`) as of this writing. Run `npm audit fix` (or `--force` for breaking upgrades) in a frontend-focused PR. |
 | `sonarqube` shows "SonarQube is not configured" notice | Expected until `SONAR_TOKEN`/`SONAR_HOST_URL` are set — see above. |
