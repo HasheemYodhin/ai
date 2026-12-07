@@ -1,2 +1,6 @@
 # Historical Docker smoke test used a literal invalid session fixture.
 a85235b8a3448891d4597cfe371c4d23f06d3ed2:.github/workflows/platform-ci.yml:curl-auth-header:334
+
+# Initial API documentation used literal placeholders in two curl examples.
+1e821f7e858a7b02df5b5ffc350b2cc355ab84f2:dabba/docs/api.md:curl-auth-header:152
+1e821f7e858a7b02df5b5ffc350b2cc355ab84f2:dabba/docs/api.md:curl-auth-header:206

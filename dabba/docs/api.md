@@ -145,11 +145,13 @@ Request:
 
 ### API Key Authentication
 ```bash
-# Set API key
-export DABBA_API_KEY=your-secret-key
+# Enter the API key configured for the server
+read -r -s -p 'Dabba API key: ' DABBA_API_KEY
+printf '\n'
+export DABBA_API_KEY
 
 # Pass in header
-curl -H "Authorization: Bearer your-secret-key" http://localhost:8000/v1/chat/completions
+curl -H "Authorization: Bearer ${DABBA_API_KEY}" http://localhost:8000/v1/chat/completions
 ```
 
 ## Rate Limiting
@@ -205,7 +207,7 @@ print(response.choices[0].message.content)
 ```bash
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer your-api-key" \
+  -H "Authorization: Bearer ${DABBA_API_KEY}" \
   -d '{
     "model": "dabba-small",
     "messages": [{"role": "user", "content": "Hello!"}]
