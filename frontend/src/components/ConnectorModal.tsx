@@ -21,11 +21,15 @@ export interface ConnectorPreset {
  * connects it immediately (no server restart needed). Same shape as
  * Claude Desktop's mcpServers config: a command + args to launch it.
  */
+export function parseConnectorArguments(args: string) {
+  return args.match(/"[^"]*"|'[^']*'|\S+/g)?.map(arg => arg.replace(/^["']|["']$/g, '')) ?? []
+}
+
 export function ConnectorModal({ isOpen, onClose, onSubmit, preset }: ConnectorModalProps) {
   const [name, setName] = useState('')
   const [command, setCommand] = useState('')
   const [args, setArgs] = useState('')
-  const [env, setEnv] = useState('')
+  const [fields, setFields] = useState<Array<{ key: string; value: string; preset?: boolean }>>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -34,7 +38,9 @@ export function ConnectorModal({ isOpen, onClose, onSubmit, preset }: ConnectorM
       setName(preset?.name ?? '')
       setCommand(preset?.command ?? '')
       setArgs(preset?.args ?? '')
-      setEnv(preset?.env ?? '')
+      setFields((preset?.env ?? '').split('\n').filter(Boolean).map(line => ({
+        key: line.split('=', 1)[0], value: '', preset: true,
+      })))
       setError(null)
     }
   }, [isOpen, preset])
@@ -50,16 +56,13 @@ export function ConnectorModal({ isOpen, onClose, onSubmit, preset }: ConnectorM
     try {
       // Splits on whitespace but keeps "quoted strings" together — same
       // convention as a shell command line, since args launch a real process.
-      const parsedArgs = args.match(/"[^"]*"|'[^']*'|\S+/g)?.map(a => a.replace(/^['"]|['"]$/g, '')) ?? []
-      const parsedEnv = Object.fromEntries(
-        env.split('\n')
-          .map(line => line.trim())
-          .filter(line => line && line.includes('='))
-          .map(line => {
-            const separator = line.indexOf('=')
-            return [line.slice(0, separator).trim(), line.slice(separator + 1).trim()]
-          })
-      )
+      const parsedArgs = parseConnectorArguments(args)
+      const parsedEnv = Object.fromEntries(fields.filter(field => field.key.trim()).map(({ key, value }) => [
+        key.trim(),
+        key === 'OPENAPI_MCP_HEADERS' && value.trim()
+          ? JSON.stringify({ Authorization: `Bearer ${value.trim()}`, 'Notion-Version': '2022-06-28' })
+          : value,
+      ]))
       await onSubmit({
         name: name.trim(),
         command: command.trim(),
@@ -91,7 +94,7 @@ export function ConnectorModal({ isOpen, onClose, onSubmit, preset }: ConnectorM
 
         <div className="p-5 space-y-4">
           <p className="text-xs text-text-secondary dark:text-text-dark-secondary">
-            Adds a stdio MCP server. Review the command before connecting; it starts immediately without a server restart.
+            Transport is stdio. Enter a command that runs on the Dabba server. Remote endpoints require a stdio bridge.
           </p>
 
           {preset?.note && (
@@ -125,6 +128,7 @@ export function ConnectorModal({ isOpen, onClose, onSubmit, preset }: ConnectorM
             <label className="block text-xs font-semibold text-text-secondary dark:text-text-dark-secondary">Args <span className="text-text-tertiary font-normal">(space-separated)</span></label>
             <input
               value={args}
+              type={!preset?.command || preset.name === 'PostgreSQL' ? 'password' : 'text'}
               onChange={e => setArgs(e.target.value)}
               placeholder='-y @modelcontextprotocol/server-filesystem /path'
               className="w-full px-3.5 py-2.5 text-sm rounded-xl glass-input border border-border dark:border-border-dark outline-none focus:border-accent/40 transition-colors font-mono"
@@ -132,14 +136,14 @@ export function ConnectorModal({ isOpen, onClose, onSubmit, preset }: ConnectorM
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-text-secondary dark:text-text-dark-secondary">Environment <span className="text-text-tertiary font-normal">(optional, one KEY=value per line)</span></label>
-            <textarea
-              value={env}
-              onChange={e => setEnv(e.target.value)}
-              placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=your-token"
-              rows={3}
-              className="w-full resize-y px-3.5 py-2.5 text-sm rounded-xl glass-input border border-border dark:border-border-dark outline-none focus:border-accent/40 transition-colors font-mono"
-            />
+            <p className="text-xs font-semibold">Environment variables</p>
+            {fields.map((field, index) => <div key={index} className="grid gap-1">
+              {field.preset
+                ? <label htmlFor={`mcp-field-${index}`} className="text-xs">{field.key === 'OPENAPI_MCP_HEADERS' ? 'Notion integration token' : field.key}</label>
+                : <input aria-label="Variable name" value={field.key} onChange={event => setFields(previous => previous.map((entry, i) => i === index ? { ...entry, key: event.target.value } : entry))} className="glass-input rounded-lg p-2 text-xs" />}
+              <input id={`mcp-field-${index}`} aria-label={field.preset ? undefined : 'Variable value'} type="password" autoComplete="new-password" value={field.value} onChange={event => setFields(previous => previous.map((entry, i) => i === index ? { ...entry, value: event.target.value } : entry))} className="glass-input rounded-lg p-2 text-xs" />
+            </div>)}
+            <button type="button" className="text-xs font-semibold text-accent" onClick={() => setFields(previous => [...previous, { key: '', value: '' }])}>Add environment variable</button>
           </div>
 
           {error && <p className="text-xs text-red-500">{error}</p>}

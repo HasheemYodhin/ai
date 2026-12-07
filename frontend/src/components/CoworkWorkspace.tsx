@@ -41,6 +41,7 @@ export function CoworkWorkspace() {
 
   useEffect(() => {
     if (!activeItem || !activeRun || !['queued', 'running'].includes(activeRun.status)) return
+    let stale = false
     const timer = window.setInterval(async () => {
       try {
         const [runs, nextItems, task, events] = await Promise.all([
@@ -48,14 +49,15 @@ export function CoworkWorkspace() {
           apiClient.getPlatformTask(activeRun.taskId),
           apiClient.listPlatformTaskEvents(activeRun.taskId),
         ])
+        if (stale) return
         const nextRun = runs.find(run => run.id === activeRun.id)
         if (nextRun) setActiveRun(nextRun)
         const nextItem = nextItems.find(item => item.id === activeItem.id)
         if (nextItem) setActiveItem(nextItem)
         setItems(nextItems); setLiveTask(task); setLiveEvents(events)
-      } catch (err) { setError((err as Error).message) }
+      } catch (err) { if (!stale) setError((err as Error).message) }
     }, 2200)
-    return () => window.clearInterval(timer)
+    return () => { stale = true; window.clearInterval(timer) }
   }, [activeItem, activeRun])
 
   const recentItems = useMemo(() => items.slice(0, 5), [items])
@@ -134,17 +136,28 @@ export function CoworkWorkspace() {
     try {
       const stopped = await apiClient.cancelCoworkRun(activeRun.id)
       setActiveRun(stopped)
-      setLiveTask(previous => previous ? { ...previous, status: 'cancelled', currentStep: 'Stopped by user' } : previous)
-      if (activeItem) {
-        const planned = { ...activeItem, status: 'planned' as const }
-        setActiveItem(planned)
-        setItems(previous => previous.map(item => item.id === planned.id ? planned : item))
-      }
-      await refreshItems()
+      const [task, nextItems] = await Promise.all([apiClient.getPlatformTask(stopped.taskId), apiClient.listCoworkItems()])
+      setLiveTask(task)
+      setItems(nextItems)
+      setActiveItem(previous => nextItems.find(item => item.id === previous?.id) ?? previous)
     } catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
 
+  const pendingConnectorApproval = liveTask?.status === 'waiting_for_approval'
+    ? [...liveEvents].reverse().find(event => event.type === 'cowork.connector.approval') : undefined
+  const decideConnectorApproval = async (allow: boolean) => {
+    const id = pendingConnectorApproval?.payload.approvalId
+    if (typeof id !== 'string' || busy) return
+    setBusy(true); setError('')
+    try {
+      await apiClient.decidePlatformApproval(id, allow)
+      if (liveTask) setLiveTask(await apiClient.getPlatformTask(liveTask.id))
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy(false) }
+  }
+
+  const displayTool = (tool: unknown) => String(tool || 'tool').replace(/^mcp__([^_].*?)__(.+)$/, '$1 · $2')
   const activityEvents = liveEvents.filter(event => event.type.startsWith('cowork.')).slice(-20)
 
   const activityText = (event: PlatformTaskEvent) => {
@@ -152,10 +165,10 @@ export function CoworkWorkspace() {
     if (event.type === 'cowork.note') return String(payload.content || '')
     if (event.type === 'cowork.tool.started') {
       const details = Object.values((payload.arguments as Record<string, unknown>) || {}).filter(Boolean).join(' · ')
-      return `Using ${String(payload.tool || 'tool')}${details ? ` — ${details}` : ''}`
+      return `Using ${displayTool(payload.tool)}${details ? ` — ${details}` : ''}`
     }
     if (event.type === 'cowork.tool.finished') {
-      return `${payload.success ? 'Finished' : 'Failed'} ${String(payload.tool || 'tool')}${payload.error ? ` — ${String(payload.error)}` : ''}`
+      return `${payload.success ? 'Finished' : 'Failed'} ${displayTool(payload.tool)}${payload.result ? ` · ${String(payload.result)}` : ''}${payload.error ? ` — ${String(payload.error)}` : ''}`
     }
     if (event.type === 'cowork.provider.fallback') {
       return `Model ${String(payload.model || '')} failed — switched to ${String(payload.nextModel || 'fallback')}`
@@ -177,7 +190,7 @@ export function CoworkWorkspace() {
               : notice.tone === 'error' ? <XCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
                 : <Bot className="mt-0.5 h-4 w-4 flex-shrink-0" />}
             <span className="flex-1">{notice.message}</span>
-            <button onClick={() => dismiss(notice.id)} className="text-current opacity-60 hover:opacity-100"><X className="h-3.5 w-3.5" /></button>
+            <button aria-label="Dismiss notification" onClick={() => dismiss(notice.id)} className="text-current opacity-60 hover:opacity-100"><X className="h-3.5 w-3.5" /></button>
           </div>
         ))}
       </div>
@@ -186,18 +199,18 @@ export function CoworkWorkspace() {
       <div className="flex items-center gap-2 text-xs font-semibold text-text-primary dark:text-text-dark-primary"><Sparkles className="h-4 w-4 text-accent" /> Cowork</div>
       <div className="flex items-center gap-1 rounded-lg bg-surface-secondary p-1 dark:bg-surface-dark-secondary">
         <button onClick={() => setSection('new')} className={cn('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium', section === 'new' ? 'bg-surface text-accent shadow-sm dark:bg-surface-dark-tertiary' : 'text-text-secondary dark:text-text-dark-secondary')}><Plus className="h-3.5 w-3.5" /> New task</button>
-        <button onClick={() => setSection('tasks')} className={cn('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium', section === 'tasks' ? 'bg-surface text-accent shadow-sm dark:bg-surface-dark-tertiary' : 'text-text-secondary dark:text-text-dark-secondary')}><ClipboardList className="h-3.5 w-3.5" /> Task board</button>
+        <button aria-pressed={section === 'tasks'} onClick={() => setSection('tasks')} className={cn('flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium', section === 'tasks' ? 'bg-surface text-accent shadow-sm dark:bg-surface-dark-tertiary' : 'text-text-secondary dark:text-text-dark-secondary')}><ClipboardList className="h-3.5 w-3.5" /> Task board</button>
       </div>
     </header>
 
-    {section === 'tasks' ? <div className="min-h-0 flex-1"><CoworkBoard /></div> : <main className="relative min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+    {section === 'tasks' ? <div className="min-h-0 flex-1 overflow-y-auto"><CoworkBoard /></div> : <main className="relative min-h-0 flex-1 overflow-y-auto scrollbar-thin">
       <div className="pointer-events-none absolute inset-0 opacity-[0.12] dark:opacity-[0.16]" style={{ backgroundImage: 'radial-gradient(circle, currentColor 1.2px, transparent 1.2px)', backgroundSize: '28px 28px', color: '#809080', maskImage: 'radial-gradient(ellipse at center, black 20%, transparent 72%)' }} />
       <div className="relative mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-5 py-12">
         <div className="mb-7 flex items-center justify-center gap-3"><Sparkles className="h-7 w-7 text-accent" /><div><h1 className="text-2xl font-semibold tracking-tight text-text-primary dark:text-text-dark-primary sm:text-3xl">What can I take off your plate?</h1><p className="mt-1 text-xs text-text-tertiary">Describe the result you need. Dabba will work on it and report back.</p></div></div>
 
         <section className="overflow-visible rounded-2xl border border-border bg-surface shadow-xl shadow-black/5 dark:border-border-dark dark:bg-surface-dark-secondary dark:shadow-black/20">
           <textarea value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void runAssignment() } }} placeholder="How can I help you today?" rows={5} className="w-full resize-none bg-transparent px-5 pt-5 text-sm text-text-primary outline-none placeholder:text-text-tertiary dark:text-text-dark-primary" />
-          <div className="flex items-center gap-2 px-4 pb-3"><button onClick={() => setFolderPickerOpen(true)} className="rounded-lg p-2 text-text-secondary hover:bg-surface-secondary hover:text-accent dark:text-text-dark-secondary dark:hover:bg-surface-dark-tertiary" title="Choose project or folder"><Plus className="h-4 w-4" /></button><div className="flex-1" /><ModelSwitcher /><button disabled={!prompt.trim() || busy} onClick={() => void runAssignment()} className="rounded-lg bg-accent p-2 text-white hover:bg-accent-hover disabled:opacity-35" title="Start Cowork task">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}</button></div>
+          <div className="flex items-center gap-2 px-4 pb-3"><button onClick={() => setFolderPickerOpen(true)} className="rounded-lg p-2 text-text-secondary hover:bg-surface-secondary hover:text-accent dark:text-text-dark-secondary dark:hover:bg-surface-dark-tertiary" aria-label="Choose project or folder" title="Choose project or folder"><Plus className="h-4 w-4" /></button><div className="flex-1" /><ModelSwitcher /><button disabled={!prompt.trim() || busy} onClick={() => void runAssignment()} className="rounded-lg bg-accent p-2 text-white hover:bg-accent-hover disabled:opacity-35" title="Start Cowork task">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}</button></div>
           <div className="border-t border-border dark:border-border-dark"><button onClick={() => setFolderPickerOpen(true)} className="flex w-full items-center gap-2 px-5 py-2.5 text-left text-xs text-text-secondary hover:bg-surface-secondary/60 dark:text-text-dark-secondary dark:hover:bg-surface-dark-tertiary/60"><FolderOpen className="h-4 w-4" /><span className="min-w-0 flex-1 truncate">{workspacePath || 'Work in a project or folder'}</span><span className="text-text-tertiary">⌄</span></button><div className="flex items-center justify-between border-t border-border/70 px-5 py-2 text-[10px] text-text-tertiary dark:border-border-dark/70"><button onClick={() => setToolsEnabled(value => !value)} className={cn('flex items-center gap-1.5 font-medium', toolsEnabled && 'text-accent')}><ShieldCheck className="h-3.5 w-3.5" />{toolsEnabled ? 'Tools and connectors enabled' : 'Safe model-only mode'}</button><span>Enter to send · Shift+Enter for new line</span></div></div>
         </section>
         {error && <p className="mt-3 rounded-lg bg-red-500/10 p-3 text-xs text-red-500">{error}</p>}
@@ -209,10 +222,19 @@ export function CoworkWorkspace() {
             {activeRun && ['queued', 'running'].includes(activeRun.status) && <div className="flex items-center gap-2"><span className="flex items-center gap-1.5 text-[10px] font-medium text-accent"><span className="h-2 w-2 animate-pulse rounded-full bg-accent" />Working</span><button disabled={busy} onClick={() => void stopActiveRun()} className="flex items-center gap-1 rounded-lg bg-red-500/10 px-2.5 py-1.5 text-[10px] font-semibold text-red-500 hover:bg-red-500/20 disabled:opacity-50">{busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Ban className="h-3 w-3" />} Stop task</button></div>}
           </div>
 
+          {pendingConnectorApproval && <section aria-label="Connector approval" className="mt-3 rounded-lg border border-accent/40 p-3 text-xs">
+            <h3 className="font-semibold">Approve connector action</h3>
+            <p className="mt-1">{String(pendingConnectorApproval.payload.connector)} · {String(pendingConnectorApproval.payload.tool)}</p>
+            <pre className="my-2 whitespace-pre-wrap break-words">{JSON.stringify(pendingConnectorApproval.payload.target, null, 2)}</pre>
+            <div className="flex gap-3">
+              <button disabled={busy} className="font-semibold text-accent" onClick={() => void decideConnectorApproval(true)}>Allow once</button>
+              <button disabled={busy} className="font-semibold text-red-500" onClick={() => void decideConnectorApproval(false)}>Deny</button>
+            </div>
+          </section>}
           {liveTask && <div className="mt-4 rounded-xl border border-border bg-surface-secondary/60 p-3 dark:border-border-dark dark:bg-surface-dark-tertiary/60">
             <div className="flex items-center justify-between gap-3 text-[10px]"><span className="font-semibold text-text-primary dark:text-text-dark-primary">Live activity</span><span className="text-text-tertiary">{Math.round(liveTask.progress * 100)}%</span></div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"><div className="h-full rounded-full bg-accent transition-all duration-500" style={{ width: `${Math.max(3, liveTask.progress * 100)}%` }} /></div>
-            <p className="mt-2 flex items-center gap-2 text-[11px] font-medium text-accent">{['queued', 'running'].includes(liveTask.status) && <Loader2 className="h-3 w-3 animate-spin" />}{liveTask.currentStep || 'Preparing the assignment'}</p>
+            <p className="mt-2 flex items-center gap-2 text-[11px] font-medium text-accent">{['queued', 'running'].includes(liveTask.status) && <Loader2 className="h-3 w-3 animate-spin" />}{liveTask.currentStep || (['queued', 'running'].includes(liveTask.status) ? 'Preparing the assignment' : liveTask.status)}</p>
             {activityEvents.length > 0 && <div className="mt-3 max-h-52 space-y-2 overflow-y-auto border-t border-border pt-3 scrollbar-thin dark:border-border-dark">
               {activityEvents.map(event => <div key={event.id} className="flex gap-2 text-[10px]"><span className={cn('mt-1 h-1.5 w-1.5 flex-shrink-0 rounded-full', event.type === 'cowork.tool.finished' && event.payload.success === false ? 'bg-red-500' : event.type === 'cowork.tool.finished' ? 'bg-green-500' : 'bg-accent')} /><div className="min-w-0"><p className="break-words text-text-secondary dark:text-text-dark-secondary">{activityText(event)}</p><time className="text-[9px] text-text-tertiary">{new Date(event.createdAt).toLocaleTimeString()}</time></div></div>)}
             </div>}
