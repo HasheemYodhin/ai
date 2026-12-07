@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import JSZip from 'jszip'
 
 // A reply like a model's: a chat lead-in, a titled document, and a closing offer.
 const REPLY = [
@@ -97,6 +98,17 @@ test('exports all five formats and saves and downloads a revised draft in Docume
   await expect(page.getByText(SUMMARY, { exact: true })).toHaveCount(1)
   await expect(page.getByRole('main').getByText('Get repository access', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('main').getByText('Thinking', { exact: true })).toHaveCount(0)
+
+  const [powerPoint] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('a[download="onboarding-checklist.pptx"]').click(),
+  ])
+  const powerPointChunks: Buffer[] = []
+  for await (const chunk of await powerPoint.createReadStream()) powerPointChunks.push(Buffer.from(chunk))
+  const archive = await JSZip.loadAsync(Buffer.concat(powerPointChunks))
+  expect(archive.file('ppt/presentation.xml')).toBeTruthy()
+  const slides = await Promise.all(archive.file(/^ppt\/slides\/slide\d+\.xml$/).map(file => file.async('string')))
+  expect(slides.join('\n')).toContain('Onboarding Checklist')
 
   // The Markdown file is the document only: no lead-in, no closing offer.
   const [download] = await Promise.all([

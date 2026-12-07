@@ -174,9 +174,10 @@ test('administrator opens the site, searches accounts and confirms a suspension'
   const sidebar = page.getByTitle('Open sidebar (Ctrl+B)')
   await expect(sidebar.or(accountMenu).filter({ visible: true })).toBeVisible()
   if (await sidebar.isVisible()) await sidebar.click()
+  // Admin site lives in the account menu, not the main sidebar list.
+  await expect(page.getByRole('button', { name: 'Admin site', exact: true })).toHaveCount(0)
   await accountMenu.click()
   await expect(page.getByRole('button', { name: 'Admin site', exact: true })).toHaveCount(1)
-  await accountMenu.click()
   await page.getByRole('button', { name: 'Admin site', exact: true }).click()
   await expect(page).toHaveURL(/\/admin$/)
   await expect(page.getByText('Active administrators')).toBeVisible()
