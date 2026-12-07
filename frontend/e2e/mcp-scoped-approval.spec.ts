@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openSidebarFor } from './sidebar'
 
 test('a temporary GitHub lookup offers Allow once without changing Deny', async ({ page }) => {
   const tool = 'mcp__GitHub__search_repositories'
@@ -37,9 +38,9 @@ test('a temporary GitHub lookup offers Allow once without changing Deny', async 
   })
 
   await page.goto('/')
-  const sidebar = page.getByTitle('Open sidebar (Ctrl+B)')
-  if (await sidebar.isVisible()) await sidebar.click()
-  await page.getByRole('button', { name: 'New temporary chat, not saved to history' }).click()
+  const newTemporaryChat = page.getByRole('button', { name: 'New temporary chat, not saved to history' })
+  await openSidebarFor(page, newTemporaryChat)
+  await newTemporaryChat.click()
   const composer = page.getByPlaceholder('Ask anything…')
   await composer.fill('Use only the GitHub MCP tool `search_repositories` for `repo:github/gitignore`. Do not use web_search or rag_query.')
   await composer.press('Enter')
