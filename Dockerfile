@@ -10,7 +10,7 @@ RUN SITE_URL="$SITE_URL" npm run build
 RUN npm install --prefix /opt/dabba-mcp --ignore-scripts --no-audit --no-fund \
       @modelcontextprotocol/server-github@2025.4.8
 
-FROM python:3.10-slim AS runtime
+FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DABBA_DATA_DIR=/data \

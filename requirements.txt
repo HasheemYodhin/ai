@@ -26,9 +26,10 @@ rank-bm25>=0.2.0
 # Agent (Session 3)
 requests>=2.31.0
 beautifulsoup4>=4.12.0
+soupsieve>=4,<5
 
 # Multimodal (Session 4)
-pillow>=10.0.0
+pillow>=13,<14
 torchvision>=0.15.0
 timm>=0.9.0  # optional, for vision encoders
 opencv-python>=4.8.0  # optional, for video processing

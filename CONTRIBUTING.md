@@ -27,7 +27,7 @@
 
 ## 🛠️ Local Setup
 
-> **Requirements:** Python **3.10+**, Node.js **22+**, and Git
+> **Requirements:** Python **3.11.5+**, Node.js **22+**, and Git
 
 ```bash
 git clone https://github.com/HasheemYodhin/ai.git dabba

@@ -8,12 +8,12 @@ checks) is documented separately in
 
 ## Technology
 
-- **Backend**: Python 3.10, FastAPI (`dabba/`), tested with `pytest`.
+- **Backend**: Python 3.11, FastAPI (`dabba/`), tested with `pytest`.
 - **Frontend**: React + TypeScript, built with Vite (`frontend/`), tested
   with `vitest` and `playwright`.
 - **Container**: multi-stage `Dockerfile` at the repo root — builds the
   frontend with `node:22-bookworm-slim`, then copies the static build output
-  into a `python:3.10-slim` runtime image. Build context is the repo root
+  into a `python:3.11-slim` runtime image. Build context is the repo root
   (`.`). Exposes port `8080`, healthcheck on `/ready`. The production target
   excludes Git and Node development tooling; build `--target developer-runtime`
   when those optional coding and npx-based MCP tools are required.

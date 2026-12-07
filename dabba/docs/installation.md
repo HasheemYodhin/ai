@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Python 3.10 or higher
+- Python 3.11.5 or higher
 - CUDA-capable GPU (optional, for training)
 - 8GB+ RAM (16GB+ recommended for training)
 

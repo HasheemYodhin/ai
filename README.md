@@ -15,7 +15,7 @@
 
 <br/>
 
-![Python](https://img.shields.io/badge/Python-3.10+-CF4419?style=for-the-badge&logo=python&logoColor=FFFFFF&labelColor=141414)
+![Python](https://img.shields.io/badge/Python-3.11.5+-CF4419?style=for-the-badge&logo=python&logoColor=FFFFFF&labelColor=141414)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-CF4419?style=for-the-badge&logo=fastapi&logoColor=FFFFFF&labelColor=141414)
 ![React](https://img.shields.io/badge/UI-React_18-CF4419?style=for-the-badge&logo=react&logoColor=FFFFFF&labelColor=141414)
 ![Docker](https://img.shields.io/badge/Deploy-Docker_·_Helm-CF4419?style=for-the-badge&logo=docker&logoColor=FFFFFF&labelColor=141414)
@@ -270,7 +270,7 @@ flowchart TB
 
 ## 🚀 Quick Start
 
-> **Requirements:** Python **3.10+** and Node.js **22+**
+> **Requirements:** Python **3.11.5+** and Node.js **22+**
 
 **1. Start the API** in one terminal, from the repository root:
 
