@@ -1,5 +1,7 @@
 import type { ChatCompletionRequest, ChatCompletionResponse, StreamChunk, Message, ModelCatalog, TokenUsage, McpServer, Conversation, UploadedFile, ExtractedDocument, CoworkItem, CoworkStatus, CoworkRun, CoworkSubtask, CoworkSchedule, AgentDefinition, Skill, DirectoryListing, ScheduledSkill, ScheduledSkillRun, PlatformTask, PlatformTaskEvent, AgentHook, HookEvent, HookRun } from '@/types'
 
+import { HORDE_IMAGE_MODEL } from '@/lib/models'
+
 export const DEFAULT_API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
 
 export class HttpResponseError extends Error {
@@ -1115,18 +1117,49 @@ export class ApiClient {
   }
 
   /** Generate images from a text prompt. Returns data URLs (works for both b64_json and url responses). */
-  async generateImages(prompt: string, opts?: { model?: string; size?: string; n?: number; signal?: AbortSignal }): Promise<string[]> {
-    const response = await fetch(`${this.baseUrl}/v1/images/generations`, {
+  async generateImages(prompt: string, opts?: { model?: string; size?: string; n?: number; signal?: AbortSignal; onStatus?: (status: 'queued' | 'generating') => void }): Promise<string[]> {
+    const horde = opts?.model === HORDE_IMAGE_MODEL
+    const signal = opts?.signal
+    signal?.throwIfAborted()
+    const response = await fetch(`${this.baseUrl}/v1/images/generations${horde ? '?async_job=true' : ''}`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ prompt, model: opts?.model, size: opts?.size ?? '1024x1024', n: opts?.n ?? 1 }),
-      signal: opts?.signal,
+      // Read the ticket even if Stop is pressed during submission so the job can be cancelled.
+      signal: horde ? AbortSignal.timeout(15_000) : signal,
     })
     if (!response.ok) {
       const body = await response.json().catch(() => null)
       throw new Error(body?.error?.message ?? body?.detail ?? `Image generation failed (status ${response.status})`)
     }
-    const data = await response.json()
+    let data = await response.json()
+    if (horde && response.status === 202) {
+      if (typeof data.jobId !== 'string' || !data.jobId) throw new Error('Dabba did not receive an AI Horde job ID.')
+      const url = `${this.baseUrl}/v1/images/horde/job`
+      const headers = new Headers(this.getHeaders())
+      headers.set('X-Dabba-Image-Job', data.jobId)
+      const deadline = Date.now() + 20 * 60_000
+      let completed = false
+      try {
+        opts?.onStatus?.('queued')
+        while (Date.now() < deadline) {
+          signal?.throwIfAborted()
+          const poll = await fetch(url, { headers, signal, cache: 'no-store' })
+          if (!poll.ok) throw await responseError(poll, 'Could not check the AI Horde image job.')
+          data = await poll.json()
+          if (data.status === 'completed') {
+            completed = true
+            break
+          }
+          opts?.onStatus?.(data.status === 'generating' ? 'generating' : 'queued')
+          await withAbort(new Promise(resolve => window.setTimeout(resolve, 4000)), signal)
+        }
+        if (!completed) throw new Error('AI Horde did not finish within 20 minutes. Regenerate to start a new job.')
+      } finally {
+        if (!completed) void fetch(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(5000) }).catch(() => undefined)
+      }
+    }
+    signal?.throwIfAborted()
     return (data.data ?? []).map((item: { b64_json?: string; url?: string; mime_type?: string }) =>
       item.b64_json ? `data:${item.mime_type === 'image/webp' || item.mime_type === 'image/jpeg' ? item.mime_type : 'image/png'};base64,${item.b64_json}` : (item.url ?? '')
     ).filter(Boolean)

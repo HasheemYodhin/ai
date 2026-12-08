@@ -340,13 +340,14 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         model,
         size: model === HORDE_IMAGE_MODEL ? '768x512' : undefined,
         signal: abortController.signal,
+        onStatus: status => updateMessage(assistantId, { imageQueueStatus: status }, conversationId),
       })
       if (!images.length) throw new Error('The image provider returned no images. Try again.')
-      updateMessage(assistantId, { generatedImages: images, isGeneratingImage: false, timestamp: Date.now() }, conversationId)
+      updateMessage(assistantId, { generatedImages: images, isGeneratingImage: false, imageQueueStatus: undefined, timestamp: Date.now() }, conversationId)
     } catch (err) {
-      const stopped = (err as Error).name === 'AbortError'
+      const stopped = abortController.signal.aborted || (err as Error).name === 'AbortError'
       const errorMessage = stopped ? 'Image generation stopped.' : (err as Error).message || 'Image generation failed.'
-      updateMessage(assistantId, { content: errorMessage, error: true, isGeneratingImage: false, timestamp: Date.now() }, conversationId)
+      updateMessage(assistantId, { content: errorMessage, error: true, isGeneratingImage: false, imageQueueStatus: undefined, timestamp: Date.now() }, conversationId)
       if (!stopped) setError(errorMessage)
     } finally {
       setConversationRunning(conversationId, false)

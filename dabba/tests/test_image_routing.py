@@ -2,17 +2,85 @@ import asyncio
 import base64
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 import requests
 from fastapi import HTTPException, Request
+from fastapi.testclient import TestClient
 
 from dabba.api import agent_endpoints, horde_images
 from dabba.api.image_endpoints import ImageGenerationRequest, create_image_router
+from dabba.api.server import create_app
+from dabba.platform.services import IdentityService
 from dabba.providers.nvidia_provider import FLUX_IMAGE_MODEL
 from dabba.providers.registry import ProviderRegistry
+
+
+def test_horde_queue_uses_one_submission_and_binds_jobs_to_the_account(monkeypatch):
+    job_id = "d80ada21-25e7-4f9c-b166-c94d485e00ab"
+    encoded = base64.b64encode(b"RIFF\x04\x00\x00\x00WEBP").decode()
+    calls = []
+    checks = iter([{"done": False}, {"done": False, "processing": 1}, {"done": True}])
+
+    def upstream(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            return httpx.Response(202, json={"id": job_id})
+        if request.method == "DELETE":
+            return httpx.Response(404, json={"rc": "RequestNotFound"})
+        if "/generate/check/" in request.url.path:
+            return httpx.Response(200, json=next(checks))
+        assert request.url.path == f"/api/v2/generate/status/{job_id}"
+        return httpx.Response(200, json={"generations": [{"img": encoded}]})
+
+    monkeypatch.setenv("HORDE_API_KEY", "fixture-horde-key")
+    monkeypatch.setattr(
+        IdentityService, "authenticate", lambda _, token: {"id": token, "role": "admin"}
+    )
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        horde_images.httpx,
+        "AsyncClient",
+        lambda **kwargs: async_client(
+            **kwargs, transport=httpx.MockTransport(upstream)
+        ),
+    )
+    client = TestClient(create_app(model_engine=Mock()))
+    owner = {"Authorization": "Bearer owner"}
+    response = client.post(
+        "/v1/images/generations?async_job=true",
+        headers=owner,
+        json={"prompt": "A mountain", "model": horde_images.HORDE_IMAGE_MODEL},
+    )
+    assert response.status_code == 202
+    assert "fixture-horde-key" not in response.text
+    ticket = response.json()["jobId"]
+    headers = {**owner, "X-Dabba-Image-Job": ticket}
+    path = "/v1/images/horde/job"
+
+    assert client.get(path, headers={"X-Dabba-Image-Job": ticket}).status_code == 401
+    assert (
+        client.delete(
+            path, headers={**headers, "Authorization": "Bearer other"}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            path, headers={**owner, "X-Dabba-Image-Job": ticket + "bad"}
+        ).status_code
+        == 404
+    )
+    assert calls == ["POST"]
+    assert client.get(path, headers=headers).json() == {"status": "queued"}
+    assert client.get(path, headers=headers).json() == {"status": "generating"}
+    result = client.get(path, headers=headers).json()
+    assert result["status"] == "completed"
+    assert result["data"] == [{"b64_json": encoded, "mime_type": "image/webp"}]
+    assert client.delete(path, headers=headers).status_code == 204
+    assert calls == ["POST", "GET", "GET", "GET", "GET", "DELETE"]
 
 
 @pytest.mark.parametrize(

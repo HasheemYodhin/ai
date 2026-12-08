@@ -23,12 +23,20 @@ import time
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from dabba.api.horde_images import (
     HORDE_IMAGE_MODEL,
+    cancel_horde_image,
+    check_horde_image,
     generate_horde_image,
     horde_api_key,
+    horde_image_client,
+    horde_image_result,
+    horde_job_ticket,
+    submit_horde_image,
+    verify_horde_job_ticket,
 )
 from dabba.platform.provider_gateway import normalize_provider_error
 from dabba.providers.nvidia_provider import FLUX_IMAGE_MODEL
@@ -192,7 +200,9 @@ def create_image_router() -> APIRouter:
     router = APIRouter(prefix="/v1", tags=["images"])
 
     @router.post("/images/generations")
-    async def generate_images(req: ImageGenerationRequest, request: Request):
+    async def generate_images(
+        req: ImageGenerationRequest, request: Request, async_job: bool = False
+    ):
         prompt = req.prompt.strip()
         if not prompt:
             raise HTTPException(status_code=400, detail="prompt cannot be empty")
@@ -209,6 +219,13 @@ def create_image_router() -> APIRouter:
                     "AI Horde accepts prompts up to 10,000 characters and generates one image per request.",
                 )
             size = "768x512" if req.size in {None, "auto"} else req.size
+            if async_job:
+                owner = request.state.dabba_user["id"]
+                async with horde_image_client(key) as client:
+                    job_id = await submit_horde_image(client, prompt, size)
+                return JSONResponse(
+                    {"jobId": horde_job_ticket(job_id, owner, key)}, status_code=202
+                )
             return await generate_horde_image(request, prompt, key, size)
 
         from dabba.api.agent_endpoints import _get_agent_proxy
@@ -313,5 +330,34 @@ def create_image_router() -> APIRouter:
         raise HTTPException(
             status_code=502, detail="Image generation failed — " + " | ".join(errors)
         )
+
+    def horde_job_credentials(request: Request) -> tuple[str, str]:
+        key = horde_api_key()
+        if not key:
+            raise HTTPException(503, "AI Horde is no longer configured on this server.")
+        ticket = request.headers.get("x-dabba-image-job", "")
+        job_id = verify_horde_job_ticket(ticket, request.state.dabba_user["id"], key)
+        return key, job_id
+
+    @router.get("/images/horde/job")
+    async def horde_image_job(request: Request):
+        key, job_id = horde_job_credentials(request)
+        async with horde_image_client(key) as client:
+            status = await check_horde_image(client, job_id)
+            if status.get("done"):
+                return {
+                    "status": "completed",
+                    **await horde_image_result(client, job_id),
+                }
+        return {
+            "status": "generating" if (status.get("processing") or 0) > 0 else "queued"
+        }
+
+    @router.delete("/images/horde/job", status_code=204)
+    async def cancel_horde_image_job(request: Request):
+        key, job_id = horde_job_credentials(request)
+        async with horde_image_client(key) as client:
+            await cancel_horde_image(client, job_id)
+        return Response(status_code=204)
 
     return router

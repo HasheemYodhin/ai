@@ -439,9 +439,9 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                 })()}
 
                 {message.isGeneratingImage && (
-                  <div className="flex items-center gap-2 text-text-secondary dark:text-text-dark-secondary">
+                  <div role="status" className="flex items-center gap-2 text-text-secondary dark:text-text-dark-secondary">
                     <Loader2 className="w-4 h-4 animate-spin text-accent" />
-                    Generating image…
+                    {message.imageQueueStatus === 'queued' ? 'Waiting for an AI Horde worker…' : 'Generating image…'}
                   </div>
                 )}
 

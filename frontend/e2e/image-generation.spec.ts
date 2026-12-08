@@ -54,3 +54,55 @@ for (const model of imageModels) {
     await expect(page.getByRole('main').getByRole('paragraph').filter({ hasText: /^A mountain at sunset$/ })).toHaveCount(1)
   })
 }
+
+for (const stop of [false, true]) {
+  test(stop ? 'stopping a queued Horde image cancels its job' : 'a Horde image stays queued past the old 90-second limit', async ({ page }) => {
+    const model = imageModels[1]
+    let submissions = 0
+    let checks = 0
+    let cancellations = 0
+    await page.clock.install()
+    await page.addInitScript(modelId => {
+      localStorage.setItem('dabba-session-token', 'test-session')
+      localStorage.setItem('dabba-settings', JSON.stringify({ model: modelId, modelPreference: true }))
+    }, model.id)
+    await page.route('**/v1/**', route => {
+      const url = new URL(route.request().url())
+      if (url.pathname.endsWith('/identity/me')) {
+        return route.fulfill({ json: { id: 'owner', name: 'Owner', email: 'owner@example.com', role: 'admin' } })
+      }
+      if (url.pathname === '/v1/images/generations') {
+        expect(url.searchParams.get('async_job')).toBe('true')
+        submissions++
+        return route.fulfill({ status: 202, json: { jobId: 'fixture-job' } })
+      }
+      if (url.pathname === '/v1/images/horde/job') {
+        expect(route.request().headers()['x-dabba-image-job']).toBe('fixture-job')
+        if (route.request().method() === 'DELETE') {
+          cancellations++
+          return route.fulfill({ status: 204 })
+        }
+        if (checks++ === 0 || stop) return route.fulfill({ json: { status: 'queued' } })
+        return route.fulfill({ json: { status: 'completed', data: [model.image] } })
+      }
+      return route.fulfill({ json: [] })
+    })
+
+    await page.goto('/')
+    const prompt = page.getByPlaceholder('Describe the image to generate…')
+    await prompt.fill('A mountain at sunset')
+    await prompt.press('Enter')
+    await expect(page.getByRole('status').filter({ hasText: 'Waiting for an AI Horde worker' })).toBeVisible()
+    await expect.poll(() => checks).toBe(1)
+    if (stop) {
+      await page.getByRole('button', { name: 'Stop generation' }).click()
+      await expect(page.getByText('Image generation stopped.', { exact: true })).toBeVisible()
+      await expect.poll(() => cancellations).toBe(1)
+    } else {
+      await page.clock.fastForward(95_000)
+      await expect(page.getByRole('img', { name: /generated/ })).toBeVisible()
+      expect(cancellations).toBe(0)
+    }
+    expect(submissions).toBe(1)
+  })
+}

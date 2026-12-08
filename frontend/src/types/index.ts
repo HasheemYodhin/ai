@@ -73,6 +73,7 @@ export interface Message {
   imageGeneration?: boolean
   /** True while this message represents an in-flight image generation request. */
   isGeneratingImage?: boolean
+  imageQueueStatus?: 'queued' | 'generating'
   /**
    * Real tool activity from a Dabba agent-loop turn (web search, MCP
    * connectors/plugins, research) — every mode that routes through

@@ -3,8 +3,10 @@
 import asyncio
 import base64
 import binascii
+import hmac
 import os
 import time
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 import httpx
@@ -64,6 +66,10 @@ _REQUEST_ERRORS = {
     "RequestExpired": (
         504,
         "The AI Horde image job expired before it finished. Retry to start a new job.",
+    ),
+    "RequestNotFound": (
+        410,
+        "The AI Horde image job is no longer available. Retry to start a new job.",
     ),
 }
 
@@ -143,9 +149,41 @@ def _image_result(status: dict) -> dict:
     )
 
 
-async def generate_horde_image(
-    request: Request, prompt: str, key: str, size: str
-) -> dict:
+def horde_job_ticket(job_id: str, owner: str, key: str) -> str:
+    signature = hmac.digest(
+        key.encode(), f"dabba-horde-image:{job_id}:{owner}".encode(), "sha256"
+    )
+    return f"{job_id}.{signature.hex()}"
+
+
+def verify_horde_job_ticket(ticket: str, owner: str, key: str) -> str:
+    job_id, _, _ = ticket.partition(".")
+    try:
+        job_id = str(UUID(job_id))
+    except ValueError:
+        raise HTTPException(404, "Image job not found.") from None
+    if not ticket.isascii() or not hmac.compare_digest(
+        ticket, horde_job_ticket(job_id, owner, key)
+    ):
+        raise HTTPException(404, "Image job not found.")
+    return job_id
+
+
+@asynccontextmanager
+async def horde_image_client(key: str):
+    headers = {"apikey": key, "Client-Agent": "Dabba:1.0:github.com/HasheemYodhin/ai"}
+    async with httpx.AsyncClient(
+        base_url=_API_URL, headers=headers, timeout=10
+    ) as client:
+        try:
+            yield client
+        except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
+            raise HTTPException(
+                502, "AI Horde did not respond as expected. Try again later."
+            ) from None
+
+
+async def submit_horde_image(client: httpx.AsyncClient, prompt: str, size: str) -> str:
     width, height = map(int, size.split("x"))
     payload = {
         "prompt": prompt,
@@ -156,49 +194,56 @@ async def generate_horde_image(
         "r2": False,
         "shared": False,
     }
-    headers = {"apikey": key, "Client-Agent": "Dabba:1.0:github.com/HasheemYodhin/ai"}
+    submitted = _response_object(await client.post("generate/async", json=payload))
+    return str(UUID(submitted["id"]))
+
+
+async def check_horde_image(client: httpx.AsyncClient, job_id: str) -> dict:
+    status = _response_object(await client.get(f"generate/check/{job_id}"))
+    if status.get("faulted"):
+        raise HTTPException(
+            502, "AI Horde could not finish the image request. Try again."
+        )
+    return status
+
+
+async def horde_image_result(client: httpx.AsyncClient, job_id: str) -> dict:
+    return _image_result(
+        _response_object(await client.get(f"generate/status/{job_id}"))
+    )
+
+
+async def cancel_horde_image(client: httpx.AsyncClient, job_id: str) -> None:
+    response = await client.delete(f"generate/status/{job_id}", timeout=3)
+    if not response.is_success and response.status_code not in {404, 410}:
+        _response_object(response)
+
+
+async def generate_horde_image(
+    request: Request, prompt: str, key: str, size: str
+) -> dict:
     job_id = None
     finished = False
-    async with httpx.AsyncClient(
-        base_url=_API_URL, headers=headers, timeout=10
-    ) as client:
+    async with horde_image_client(key) as client:
         try:
             async with asyncio.timeout(_WAIT_SECONDS):
-                submitted = _response_object(
-                    await client.post("generate/async", json=payload)
-                )
-                job_id = str(UUID(submitted["id"]))
+                job_id = await submit_horde_image(client, prompt, size)
                 while True:
                     if await request.is_disconnected():
                         raise HTTPException(499, "Image generation stopped.")
-                    status = _response_object(
-                        await client.get(f"generate/check/{job_id}")
-                    )
-                    if status.get("faulted"):
-                        finished = True
-                        raise HTTPException(
-                            502,
-                            "AI Horde could not finish the image request. Try again.",
-                        )
+                    status = await check_horde_image(client, job_id)
                     if status.get("done"):
                         finished = True
-                        result = _response_object(
-                            await client.get(f"generate/status/{job_id}")
-                        )
-                        return _image_result(result)
+                        return await horde_image_result(client, job_id)
                     await asyncio.sleep(_POLL_SECONDS)
         except TimeoutError:
             raise HTTPException(
                 504,
                 "AI Horde did not finish within 90 seconds. Try again when its queue is less busy.",
             ) from None
-        except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
-            raise HTTPException(
-                502, "AI Horde did not respond as expected. Try again later."
-            ) from None
         finally:
             if job_id and not finished:
                 try:
-                    await client.delete(f"generate/status/{job_id}", timeout=3)
-                except httpx.HTTPError:
+                    await cancel_horde_image(client, job_id)
+                except (httpx.HTTPError, HTTPException):
                     pass
