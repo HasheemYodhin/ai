@@ -4,6 +4,8 @@
 **/*.pyc
 frontend/node_modules
 frontend/dist
+frontend/playwright-report
+frontend/test-results
 vscode-extension/node_modules
 vscode-extension/out
 llama.cpp

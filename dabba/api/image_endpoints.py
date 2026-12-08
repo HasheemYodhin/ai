@@ -42,6 +42,7 @@ class ImageGenerationRequest(BaseModel):
             "auto",
             "256x256",
             "512x512",
+            "768x512",
             "1024x1024",
             "1024x1792",
             "1792x1024",
@@ -207,7 +208,7 @@ def create_image_router() -> APIRouter:
                     422,
                     "AI Horde accepts prompts up to 10,000 characters and generates one image per request.",
                 )
-            size = "512x512" if req.size in {None, "auto"} else req.size
+            size = "768x512" if req.size in {None, "auto"} else req.size
             return await generate_horde_image(request, prompt, key, size)
 
         from dabba.api.agent_endpoints import _get_agent_proxy

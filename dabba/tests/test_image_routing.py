@@ -110,7 +110,8 @@ async def test_explicit_horde_routes_and_cancels_jobs(monkeypatch, scenario):
         if endpoint == ("POST", "/api/v2/generate/async"):
             assert json.loads(request.content) == {
                 "prompt": "A mountain",
-                "params": {"width": 512, "height": 512, "n": 1},
+                "models": ["AlbedoBase XL (SDXL)", "SDXL 1.0"],
+                "params": {"width": 768, "height": 512, "steps": 25, "n": 1},
                 "nsfw": False,
                 "censor_nsfw": True,
                 "r2": False,
@@ -155,7 +156,7 @@ async def test_explicit_horde_routes_and_cancels_jobs(monkeypatch, scenario):
     )
     generate_images = create_image_router().routes[0].endpoint
     payload = ImageGenerationRequest(
-        prompt=" A mountain ", model=horde_images.HORDE_IMAGE_MODEL, size="512x512"
+        prompt=" A mountain ", model=horde_images.HORDE_IMAGE_MODEL, size="auto"
     )
 
     if scenario == "success":

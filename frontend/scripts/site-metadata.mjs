@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-// DIST_DIR lets a test build write somewhere other than the committed dist/.
+// DIST_DIR lets a test build use a separate output directory.
 const dist = process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : path.join(root, 'dist')
 const siteUrl = (process.env.SITE_URL || process.env.VITE_SITE_URL || '').replace(/\/+$/, '')
 

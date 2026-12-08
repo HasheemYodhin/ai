@@ -221,15 +221,17 @@ export function ChatWindow({
     setRevealingId(current => revealing ? id : current === id ? null : current)
   }, [])
   const lastMessage = messages[messages.length - 1]
-  const showFollowUps = lastMessage?.role === 'assistant' && !isLoading && !lastMessage.error && !lastMessage.replyState && !lastMessage.documentRequest && !lastMessage.generatedFiles?.length && revealingId !== lastMessage.id
+  const isImageReply = lastMessage?.imageGeneration || !!lastMessage?.generatedImages?.length
+  const showImageRetry = lastMessage?.role === 'assistant' && !isLoading && !lastMessage.error && !!lastMessage.generatedImages?.length
+  const showFollowUps = lastMessage?.role === 'assistant' && !isLoading && !lastMessage.error && !lastMessage.replyState && !lastMessage.documentRequest && !lastMessage.generatedFiles?.length && !isImageReply && revealingId !== lastMessage.id
   // The chips render only once the reply has finished revealing, i.e. after
   // the streaming auto-scroll ran, so they used to sit below the fold, half
   // hidden behind the composer. Scroll again when they appear.
   useEffect(() => {
-    if (!showFollowUps || !isAutoScroll) return
+    if ((!showFollowUps && !showImageRetry) || !isAutoScroll) return
     const id = requestAnimationFrame(() => scrollToBottom(false))
     return () => cancelAnimationFrame(id)
-  }, [showFollowUps, isAutoScroll, scrollToBottom])
+  }, [showFollowUps, showImageRetry, isAutoScroll, scrollToBottom])
   const followUpRow = showFollowUps && (
     <div className="flex flex-wrap gap-2 pl-10">
       {FOLLOW_UPS.map((f, idx) => (
@@ -349,6 +351,14 @@ export function ChatWindow({
             </div>
           ))}
           {followUpRow}
+          {showImageRetry && (
+            <div className="pl-10">
+              <button type="button" className="h-8 rounded-full border border-border px-3 text-[13px] text-text-secondary hover:bg-surface-secondary dark:border-border-dark dark:text-text-dark-secondary dark:hover:bg-surface-dark-tertiary"
+                onClick={() => void onRegenerate(lastMessage.id)}>
+                Regenerate image
+              </button>
+            </div>
+          )}
           {lastMessage?.interrupted && !isLoading && (
             <button
               className="ml-10 rounded-lg border border-border px-3 py-1.5 text-sm text-accent dark:border-border-dark"

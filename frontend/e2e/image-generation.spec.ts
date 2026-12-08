@@ -7,7 +7,7 @@ const imageModels = [
     image: { b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGh4AAAAASUVORK5CYII=' },
   },
   {
-    id: HORDE_IMAGE_MODEL, name: 'AI Horde (Image)', provider: 'aihorde', size: '512x512', extension: 'webp',
+    id: HORDE_IMAGE_MODEL, name: 'AI Horde (Image)', provider: 'aihorde', size: '768x512', extension: 'webp',
     image: { b64_json: 'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoCAAIAAUAmJaQAA3AA/v02aAA=', mime_type: 'image/webp' },
   },
 ]
@@ -47,5 +47,10 @@ for (const model of imageModels) {
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0)
     await expect(page.getByRole('link', { name: 'Download image 1' })).toHaveAttribute('download', `dabba-image-1.${model.extension}`)
     expect(requests).toBe(2)
+    await expect(page.getByRole('button', { name: 'Show code example' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Regenerate image' }).click()
+    await expect.poll(() => requests).toBe(3)
+    await expect(image).toBeVisible()
+    await expect(page.getByRole('main').getByRole('paragraph').filter({ hasText: /^A mountain at sunset$/ })).toHaveCount(1)
   })
 }

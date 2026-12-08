@@ -338,7 +338,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     try {
       const images = await apiClient.generateImages(prompt, {
         model,
-        size: model === HORDE_IMAGE_MODEL ? '512x512' : undefined,
+        size: model === HORDE_IMAGE_MODEL ? '768x512' : undefined,
         signal: abortController.signal,
       })
       if (!images.length) throw new Error('The image provider returned no images. Try again.')

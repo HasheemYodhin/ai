@@ -149,7 +149,8 @@ async def generate_horde_image(
     width, height = map(int, size.split("x"))
     payload = {
         "prompt": prompt,
-        "params": {"width": width, "height": height, "n": 1},
+        "models": ["AlbedoBase XL (SDXL)", "SDXL 1.0"],
+        "params": {"width": width, "height": height, "steps": 25, "n": 1},
         "nsfw": False,
         "censor_nsfw": True,
         "r2": False,
