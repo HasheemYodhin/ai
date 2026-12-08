@@ -25,6 +25,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from dabba.agent.tool_registry import tool_execution_policy
+from dabba.api.horde_images import HORDE_IMAGE_MODEL, horde_api_key
 from dabba.config.agent_config import AgentConfig
 from dabba.providers.registry import PROVIDER_KEY_ENV_VARS
 from dabba.platform.provider_gateway import normalize_provider_error
@@ -1532,6 +1533,19 @@ def create_agent_router() -> APIRouter:
         if default is None and proxy.cli_config.default_model in verified:
             default = proxy.cli_config.default_model
         default = default or next(iter(verified), None)
+        if horde_api_key():
+            models.append(
+                {
+                    "id": HORDE_IMAGE_MODEL,
+                    "name": "AI Horde (Image)",
+                    "provider": "aihorde",
+                    "tier": "medium",
+                    "description": "Text-to-image via community workers. Queue times vary.",
+                    "has_key": True,
+                    "keySource": "HORDE_API_KEY",
+                    "readiness": "configured",
+                }
+            )
         return {
             "defaultModel": default,
             "models": models,

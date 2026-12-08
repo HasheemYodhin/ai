@@ -322,6 +322,8 @@ Add a provider key under **Settings → API Keys**, or set the matching environm
 
 **🎨 Image generation.** Select **FLUX.1-dev (Image)**, or choose **Create an image** from the composer. FLUX uses NVIDIA credentials.
 
+For AI Horde, set `HORDE_API_KEY` in your server environment or in the Render service’s **Environment** page. Restart Dabba, then select **AI Horde (Image)** in the chat model picker. AI Horde sends prompts to community workers, and wait times depend on the queue.
+
 **🌀 VyceAI.** Use **Test key** in Settings. If the provider rejects the request, verify your VyceAI account. Promotional access and quotas depend on the provider account.
 
 Use [`.env.example`](.env.example) as a configuration reference.

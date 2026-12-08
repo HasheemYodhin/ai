@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useLayoutEffect } from 'react'
-import { FLUX_IMAGE_MODEL } from '@/lib/models'
+import { HORDE_IMAGE_MODEL, isImageModel } from '@/lib/models'
 import { v4 as uuidv4 } from 'uuid'
 import { apiClient, HttpResponseError, TerminalChatError } from '@/api/client'
 import type { Message, AgentStep, ChatSource, SendMessageOptions, DocumentAttachment, DocumentDraft, DocumentProgress, DocumentRequest, GeneratedFile } from '@/types'
@@ -336,7 +336,11 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     abortControllersRef.current.set(conversationId, abortController)
     updateMessage(assistantId, { imageGeneration: true, isGeneratingImage: true, model }, conversationId)
     try {
-      const images = await apiClient.generateImages(prompt, { model, signal: abortController.signal })
+      const images = await apiClient.generateImages(prompt, {
+        model,
+        size: model === HORDE_IMAGE_MODEL ? '512x512' : undefined,
+        signal: abortController.signal,
+      })
       if (!images.length) throw new Error('The image provider returned no images. Try again.')
       updateMessage(assistantId, { generatedImages: images, isGeneratingImage: false, timestamp: Date.now() }, conversationId)
     } catch (err) {
@@ -355,7 +359,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const conversationId = requestedConversationId ?? activeConversationRef.current ?? '__draft__'
     addMessage(prompt, 'user', undefined, conversationId)
     const assistant = addMessage('', 'assistant', undefined, conversationId)
-    await runImageCompletion(prompt, assistant.id, conversationId, settings.model === FLUX_IMAGE_MODEL ? FLUX_IMAGE_MODEL : undefined)
+    await runImageCompletion(prompt, assistant.id, conversationId, isImageModel(settings.model) ? settings.model : undefined)
   }, [isLoading, addMessage, runImageCompletion, settings.model])
 
   const runCompletion = useCallback(async (
@@ -367,13 +371,13 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const model = overrides?.model ?? settings.model
     const userMessage = [...historyMessages].reverse().find(message => message.role === 'user')
     const requestedDocument = overrides?.documentRequest ?? userMessage?.requestedDocument
-    if (requestedDocument && model === FLUX_IMAGE_MODEL) {
+    if (requestedDocument && isImageModel(model)) {
       const content = 'Choose a text model to create this document.'
       updateMessage(assistantId, { content, error: true, model, documentRequest: requestedDocument, documentProgress: undefined }, conversationId)
       setConversationRunning(conversationId, false)
       return
     }
-    if (model === FLUX_IMAGE_MODEL || overrides?.imageGeneration) {
+    if (isImageModel(model) || overrides?.imageGeneration) {
       if (!userMessage?.content.trim() || userMessage.images?.length || userMessage.documentAttachments?.length) {
         const content = 'Image generation needs a text prompt without attachments.'
         updateMessage(assistantId, { content, error: true, model }, conversationId)
@@ -381,7 +385,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
         setConversationRunning(conversationId, false)
         return
       }
-      return runImageCompletion(userMessage.content, assistantId, conversationId, model === FLUX_IMAGE_MODEL ? model : undefined)
+      return runImageCompletion(userMessage.content, assistantId, conversationId, isImageModel(model) ? model : undefined)
     }
 
     setError(null)
@@ -598,7 +602,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
   const sendMessage = useCallback(async (content: string, images?: string[], opts?: SendMessageOptions & { conversationId?: string }) => {
     if ((!content.trim() && !images?.length && !opts?.attachments?.length) || isLoading) return
     const conversationId = opts?.conversationId ?? activeConversationRef.current ?? '__draft__'
-    if (settings.model === FLUX_IMAGE_MODEL && !opts?.documentRequest && !images?.length && !opts?.attachments?.length) {
+    if (isImageModel(settings.model) && !opts?.documentRequest && !images?.length && !opts?.attachments?.length) {
       return generateImage(content, conversationId)
     }
     const startingMessages = conversationMessagesRef.current.get(conversationId) ?? messages
@@ -982,7 +986,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const wasImage = previous.imageGeneration || !!previous.generatedImages?.length
     await runCompletion(history, assistantMessage.id, {
       ...overrides,
-      model: overrides?.model ?? (wasImage || (previous.error && !(previous.documentRequest && previous.model === FLUX_IMAGE_MODEL)) ? previous.model : undefined),
+      model: overrides?.model ?? (wasImage || (previous.error && !(previous.documentRequest && isImageModel(previous.model))) ? previous.model : undefined),
       imageGeneration: !overrides?.model && wasImage,
       documentRequest: previous.documentRequest,
       systemPromptOverride: previous.replySystemPrompt,

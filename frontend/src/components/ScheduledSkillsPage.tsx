@@ -6,6 +6,7 @@ import { useSettings } from '@/hooks/useSettings'
 import { useSkills } from '@/hooks/useSkills'
 import { dailyWordsInstructions, WORD_COUNTS, WORD_LEVELS, type WordLevel } from '@/lib/dailyWords'
 import { loadMarkdownRenderer } from '@/lib/markdownRenderer'
+import { isImageModel } from '@/lib/models'
 import { cn } from '@/lib/utils'
 import type { ScheduleCadence, ScheduledSkill, ScheduledSkillRun } from '@/types'
 
@@ -67,7 +68,7 @@ export function ScheduledSkillsPage() {
   const [wordsCount, setWordsCount] = useState<number>(5)
 
   // Only models that can actually run: the scheduler has no way to ask for a key.
-  const usableModels = useMemo(() => models.filter(item => item.has_key && item.readiness !== 'temporarily_unavailable'), [models])
+  const usableModels = useMemo(() => models.filter(item => item.has_key && item.readiness !== 'temporarily_unavailable' && !isImageModel(item.id)), [models])
   const preferredModel = usableModels.find(item => item.id === settings.model)
   const model = pickedModel ?? preferredModel?.id ?? ''
   const modelName = useCallback(

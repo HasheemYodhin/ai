@@ -1,11 +1,15 @@
 import asyncio
+import base64
+import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 import requests
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
-from dabba.api import agent_endpoints
+from dabba.api import agent_endpoints, horde_images
 from dabba.api.image_endpoints import ImageGenerationRequest, create_image_router
 from dabba.providers.nvidia_provider import FLUX_IMAGE_MODEL
 from dabba.providers.registry import ProviderRegistry
@@ -36,11 +40,110 @@ def test_explicit_flux_uses_render_key_and_image_api(monkeypatch, status):
     generate_images = create_image_router().routes[0].endpoint
     request = ImageGenerationRequest(prompt="A mountain", model=FLUX_IMAGE_MODEL)
     if status == 200:
-        assert asyncio.run(generate_images(request))["data"] == [{"b64_json": "image"}]
+        assert asyncio.run(generate_images(request, Request({"type": "http"})))[
+            "data"
+        ] == [{"b64_json": "image"}]
     else:
         with pytest.raises(
             HTTPException, match="NVIDIA rejected the image request"
         ) as error:
-            asyncio.run(generate_images(request))
+            asyncio.run(generate_images(request, Request({"type": "http"})))
         assert error.value.status_code == 401
         assert "sensitive data" not in error.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario", ["success", "missing_key", "rejected", "filtered", "stopped", "timeout"]
+)
+async def test_explicit_horde_routes_and_cancels_jobs(monkeypatch, scenario):
+    job_id = "d80ada21-25e7-4f9c-b166-c94d485e00ab"
+    fake_key = "fixture-horde-key"
+    encoded = base64.b64encode(b"RIFF\x04\x00\x00\x00WEBP").decode()
+    calls = []
+
+    def upstream(request):
+        endpoint = (request.method, request.url.path)
+        calls.append(endpoint)
+        assert request.headers["apikey"] == fake_key
+        assert request.headers["client-agent"].startswith("Dabba:")
+        if endpoint == ("POST", "/api/v2/generate/async"):
+            assert json.loads(request.content) == {
+                "prompt": "A mountain",
+                "params": {"width": 512, "height": 512, "n": 1},
+                "nsfw": False,
+                "censor_nsfw": True,
+                "r2": False,
+                "shared": False,
+            }
+            if scenario == "rejected":
+                return httpx.Response(401, json={"message": fake_key})
+            return httpx.Response(202, json={"id": job_id})
+        if endpoint == ("GET", f"/api/v2/generate/check/{job_id}"):
+            return httpx.Response(
+                200, json={"done": scenario in {"success", "filtered"}}
+            )
+        if endpoint == ("GET", f"/api/v2/generate/status/{job_id}"):
+            return httpx.Response(
+                200,
+                json={
+                    "generations": [
+                        {"img": encoded, "censored": scenario == "filtered"}
+                    ]
+                },
+            )
+        assert endpoint == ("DELETE", f"/api/v2/generate/status/{job_id}")
+        return httpx.Response(200)
+
+    if scenario == "missing_key":
+        monkeypatch.delenv("HORDE_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("HORDE_API_KEY", fake_key)
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        horde_images.httpx,
+        "AsyncClient",
+        lambda **kwargs: async_client(
+            **kwargs, transport=httpx.MockTransport(upstream)
+        ),
+    )
+    monkeypatch.setattr(
+        horde_images, "_WAIT_SECONDS", 0.01 if scenario == "timeout" else 2
+    )
+    request = SimpleNamespace(
+        is_disconnected=AsyncMock(return_value=scenario == "stopped")
+    )
+    generate_images = create_image_router().routes[0].endpoint
+    payload = ImageGenerationRequest(
+        prompt=" A mountain ", model=horde_images.HORDE_IMAGE_MODEL, size="512x512"
+    )
+
+    if scenario == "success":
+        result = await generate_images(payload, request)
+        assert result["data"] == [{"b64_json": encoded, "mime_type": "image/webp"}]
+        assert [method for method, _ in calls] == ["POST", "GET", "GET"]
+        return
+
+    with pytest.raises(HTTPException) as error:
+        await generate_images(payload, request)
+    assert (
+        error.value.status_code
+        == {
+            "missing_key": 400,
+            "rejected": 502,
+            "filtered": 422,
+            "stopped": 499,
+            "timeout": 504,
+        }[scenario]
+    )
+    assert fake_key not in error.value.detail
+    expected_calls = {
+        "missing_key": [],
+        "rejected": ["POST"],
+        "filtered": ["POST", "GET", "GET"],
+        "stopped": ["POST", "DELETE"],
+        "timeout": ["POST", "GET", "DELETE"],
+    }
+    assert [method for method, _ in calls] == expected_calls[scenario]
+    if scenario == "filtered":
+        assert "filtered the generated image" in error.value.detail

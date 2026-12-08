@@ -10,6 +10,11 @@ export function modelReadiness(model: Pick<ModelInfo, 'readiness' | 'has_key'>):
 import type { ModelInfo, EffortTier } from '@/types'
 
 export const FLUX_IMAGE_MODEL = 'black-forest-labs/flux.1-dev'
+export const HORDE_IMAGE_MODEL = 'aihorde/image'
+
+export function isImageModel(id?: string): boolean {
+  return id === FLUX_IMAGE_MODEL || id === HORDE_IMAGE_MODEL
+}
 
 /**
  * Static fallback list used only when the Dabba server's /v1/agent/models
@@ -35,6 +40,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI',
   google: 'Google',
   nvidia: 'NVIDIA',
+  aihorde: 'AI Horde',
   huggingface: 'Hugging Face',
   vyceai: 'VyceAI',
   ollama: 'Ollama',

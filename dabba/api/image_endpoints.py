@@ -1,6 +1,8 @@
 """
 Image generation endpoint — OpenAI-compatible POST /v1/images/generations.
 
+AI Horde is available when explicitly selected and HORDE_API_KEY is set.
+
 Provider priority (first with a configured key wins):
   1. NVIDIA NIM (FLUX.1-dev) — uses the existing NVIDIA API key, no extra signup needed.
   2. Google Imagen 3           — high quality, requires a Google AI Studio key.
@@ -20,9 +22,14 @@ import base64
 import time
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from dabba.api.horde_images import (
+    HORDE_IMAGE_MODEL,
+    generate_horde_image,
+    horde_api_key,
+)
 from dabba.platform.provider_gateway import normalize_provider_error
 from dabba.providers.nvidia_provider import FLUX_IMAGE_MODEL
 
@@ -184,10 +191,24 @@ def create_image_router() -> APIRouter:
     router = APIRouter(prefix="/v1", tags=["images"])
 
     @router.post("/images/generations")
-    async def generate_images(req: ImageGenerationRequest):
+    async def generate_images(req: ImageGenerationRequest, request: Request):
         prompt = req.prompt.strip()
         if not prompt:
             raise HTTPException(status_code=400, detail="prompt cannot be empty")
+
+        if req.model and req.model.casefold() == HORDE_IMAGE_MODEL:
+            key = horde_api_key()
+            if not key:
+                raise HTTPException(
+                    400, "AI Horde needs HORDE_API_KEY on the Dabba server."
+                )
+            if len(prompt) > 10_000 or req.n != 1:
+                raise HTTPException(
+                    422,
+                    "AI Horde accepts prompts up to 10,000 characters and generates one image per request.",
+                )
+            size = "512x512" if req.size in {None, "auto"} else req.size
+            return await generate_horde_image(request, prompt, key, size)
 
         from dabba.api.agent_endpoints import _get_agent_proxy
 

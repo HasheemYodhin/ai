@@ -452,7 +452,7 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
                         <img src={src} alt={`generated ${i + 1}`} className="max-w-full max-h-80 rounded-lg border border-border dark:border-border-dark" />
                         <a
                           href={src}
-                          download={`dabba-image-${i + 1}.png`}
+                          download={`dabba-image-${i + 1}.${src.startsWith('data:image/webp;') ? 'webp' : src.startsWith('data:image/jpeg;') ? 'jpg' : 'png'}`}
                           className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/50 text-white opacity-0 group-hover/img:opacity-100 transition-opacity"
                           title="Download image"
                           aria-label={`Download image ${i + 1}`}

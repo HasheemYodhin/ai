@@ -10,7 +10,7 @@ import { VoiceRecordingModal } from './VoiceRecordingModal'
 import { ModelSwitcher } from './ModelSwitcher'
 import { useSkills } from '@/hooks/useSkills'
 import { useSettings } from '@/hooks/useSettings'
-import { FLUX_IMAGE_MODEL } from '@/lib/models'
+import { isImageModel } from '@/lib/models'
 import { RESUME_LAYOUTS, RESUME_TEMPLATES } from '@/lib/documents/templates'
 import type { UploadedFile, Project, ExtractedDocument, SendMessageOptions } from '@/types'
 
@@ -229,12 +229,12 @@ export function InputArea({
     e.target.value = ''
   }, [handleFiles])
 
-  const imageMode = mode.kind === 'image' || (mode.kind === 'chat' && settings.model === FLUX_IMAGE_MODEL)
+  const imageMode = mode.kind === 'image' || (mode.kind === 'chat' && isImageModel(settings.model))
 
   const handleSend = useCallback(async () => {
     const trimmed = value.trim()
     if ((!trimmed && files.length === 0) || isLoading || isExtractingDocuments || disabled) return
-    if (mode.kind === 'resume' && settings.model === FLUX_IMAGE_MODEL) {
+    if (mode.kind === 'resume' && isImageModel(settings.model)) {
       setFileError('Choose a text model to create a résumé.')
       return
     }

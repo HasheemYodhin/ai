@@ -26,6 +26,7 @@ from dabba.api.openai_compat import (
     Message,
 )
 from dabba.api.auth import ApiKeyAuth
+from dabba.api.horde_images import HORDE_IMAGE_MODEL
 from dabba.api.rate_limiter import RateLimiter
 from dabba.api.streaming_handler import StreamingHandler
 from dabba.providers.base import ReasoningDelta
@@ -186,10 +187,10 @@ def create_chat_router(
             StreamingResponse for streaming requests.
         """
         req = await _read_chat_request(request)
-        if req.model.casefold() == FLUX_IMAGE_MODEL:
+        if req.model.casefold() in {FLUX_IMAGE_MODEL, HORDE_IMAGE_MODEL}:
             raise HTTPException(
                 400,
-                "FLUX.1-dev generates images. Send the prompt to /v1/images/generations.",
+                "This model generates images. Send the prompt to /v1/images/generations.",
             )
 
         if rate_limiter:
@@ -213,10 +214,10 @@ def create_chat_router(
         Useful for clients that want explicit streaming endpoints.
         """
         req = await _read_chat_request(request)
-        if req.model.casefold() == FLUX_IMAGE_MODEL:
+        if req.model.casefold() in {FLUX_IMAGE_MODEL, HORDE_IMAGE_MODEL}:
             raise HTTPException(
                 400,
-                "FLUX.1-dev generates images. Send the prompt to /v1/images/generations.",
+                "This model generates images. Send the prompt to /v1/images/generations.",
             )
 
         req.stream = True

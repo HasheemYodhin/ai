@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useMemo, useState, lazy, Suspense } from 'react'
-import { FLUX_IMAGE_MODEL } from '@/lib/models'
+import { isImageModel } from '@/lib/models'
 import type { DocumentFormat } from '@/lib/download'
 import type { Message, Project, SendMessageOptions, Conversation, DocumentDraft } from '@/types'
 import { apiClient, type SavedChatMessage } from '@/api/client'
@@ -343,7 +343,7 @@ export function ChatWindow({
               onBranch={!isTemporary && !isLoading ? () => onBranch(msg.id) : undefined}
               onRetryDocument={msg.documentOutput ? onRetryDocument : undefined}
               onSaveDocumentDraft={msg.documentOutput ? onSaveDocumentDraft : undefined}
-              onRecover={!isLoading && msg.model !== FLUX_IMAGE_MODEL && msg.recoveryRequestId && !busy ? () => void recover(msg.id) : undefined}
+              onRecover={!isLoading && !isImageModel(msg.model) && msg.recoveryRequestId && !busy ? () => void recover(msg.id) : undefined}
               onSourceJump={messageId => onJump(chatId ?? '__temporary__', messageId)}
             />
             </div>

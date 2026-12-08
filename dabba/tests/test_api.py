@@ -124,11 +124,13 @@ def test_scheduled_skill_preview_uses_selected_model_and_schedule_timezone(
 def test_model_catalog_uses_verified_health_and_deployment_preference(
     tmp_path, monkeypatch
 ):
+    from dabba.api.horde_images import HORDE_IMAGE_MODEL
     import dabba.platform.core as platform_core
     from dabba.platform.services import IdentityService
     from dabba.providers.nvidia_provider import MODELS
 
     monkeypatch.setenv("DABBA_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("HORDE_API_KEY", raising=False)
     monkeypatch.setattr(platform_core, "_default_store", None)
     monkeypatch.setattr(
         IdentityService, "authenticate", lambda *_: {"id": "test", "role": "admin"}
@@ -183,6 +185,14 @@ def test_model_catalog_uses_verified_health_and_deployment_preference(
     catalog = client.get(path, headers=headers).json()
     assert catalog["defaultModel"] is None
     assert catalog["models"][0]["readiness"] == "setup_required"
+
+    monkeypatch.setenv("HORDE_API_KEY", "test-horde-key")
+    response = client.get(path, headers=headers)
+    catalog = response.json()
+    assert catalog["defaultModel"] is None
+    assert catalog["models"][-1]["id"] == HORDE_IMAGE_MODEL
+    assert catalog["models"][-1]["readiness"] == "configured"
+    assert "test-horde-key" not in response.text
 
 
 def test_session_restore_accepts_expired_session_without_exposing_account_data(

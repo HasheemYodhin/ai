@@ -1127,8 +1127,8 @@ export class ApiClient {
       throw new Error(body?.error?.message ?? body?.detail ?? `Image generation failed (status ${response.status})`)
     }
     const data = await response.json()
-    return (data.data ?? []).map((item: { b64_json?: string; url?: string }) =>
-      item.b64_json ? `data:image/png;base64,${item.b64_json}` : (item.url ?? '')
+    return (data.data ?? []).map((item: { b64_json?: string; url?: string; mime_type?: string }) =>
+      item.b64_json ? `data:${item.mime_type === 'image/webp' || item.mime_type === 'image/jpeg' ? item.mime_type : 'image/png'};base64,${item.b64_json}` : (item.url ?? '')
     ).filter(Boolean)
   }
 
