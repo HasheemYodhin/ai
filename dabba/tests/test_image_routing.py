@@ -15,6 +15,46 @@ from dabba.providers.nvidia_provider import FLUX_IMAGE_MODEL
 from dabba.providers.registry import ProviderRegistry
 
 
+@pytest.mark.parametrize(
+    ("upstream_status", "code", "expected_status", "detail"),
+    [
+        (401, "InvalidAPIKey", 502, "did not recognize HORDE_API_KEY"),
+        (403, "SharedKeyScopeDenied", 403, "does not allow image generation"),
+        (
+            403,
+            "SharedKeyNetworkDenied",
+            403,
+            "does not allow requests from this server's network",
+        ),
+        (403, "KudosUpfront", 403, "requires more kudos"),
+        (403, "TimeoutIP", 503, "restricted requests from this server's IP"),
+        (403, "NoEligibleWorker", 503, "No AI Horde worker"),
+        (400, "MaintenanceMode", 503, "undergoing maintenance"),
+        (400, "CorruptPrompt", 422, "rejected the prompt"),
+        (403, "unrecognized-fixture", 502, "without specifying a reason"),
+        (403, ["InvalidAPIKey"], 502, "without specifying a reason"),
+        (403, None, 502, "without specifying a reason"),
+    ],
+)
+def test_horde_explains_known_refusals_without_exposing_provider_details(
+    upstream_status, code, expected_status, detail
+):
+    secret = "fixture-private-upstream-detail"
+    response = (
+        httpx.Response(upstream_status, text=secret)
+        if code is None
+        else httpx.Response(upstream_status, json={"rc": code, "message": secret})
+    )
+
+    with pytest.raises(HTTPException) as error:
+        horde_images._response_object(response)
+
+    assert error.value.status_code == expected_status
+    assert detail in error.value.detail
+    assert secret not in error.value.detail
+    assert "unrecognized-fixture" not in error.value.detail
+
+
 @pytest.mark.parametrize("status", [200, 403])
 def test_explicit_flux_uses_render_key_and_image_api(monkeypatch, status):
     registry = ProviderRegistry.__new__(ProviderRegistry)

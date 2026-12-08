@@ -15,6 +15,57 @@ _API_URL = "https://aihorde.net/api/v2"
 _WAIT_SECONDS = 90
 _POLL_SECONDS = 3
 _MAX_IMAGE_BASE64_LENGTH = 12 * 1024 * 1024
+_INVALID_KEY = (
+    502,
+    "AI Horde did not recognize HORDE_API_KEY. Copy a current key into the Dabba server environment and restart the service.",
+)
+_NO_WORKER = (
+    503,
+    "No AI Horde worker can accept this image request right now. Try again later.",
+)
+_REQUEST_ERRORS = {
+    "InvalidAPIKey": _INVALID_KEY,
+    "AnonForbidden": (
+        403,
+        "AI Horde requires a registered account for this request. Set HORDE_API_KEY to your account's key.",
+    ),
+    "SharedKeyScopeDenied": (
+        403,
+        "This AI Horde shared key does not allow image generation. Enable its image_generation permission in AI Horde.",
+    ),
+    "SharedKeyNetworkDenied": (
+        403,
+        "The AI Horde shared key does not allow requests from this server's network. Check the key's allowed networks in AI Horde.",
+    ),
+    "SharedKeyModelDenied": (
+        403,
+        "This AI Horde shared key restricts which models it can use. Check its model permissions or use a personal AI Horde key.",
+    ),
+    "SharedKeySuspended": (
+        403,
+        "This AI Horde shared key is suspended. Check its status in AI Horde.",
+    ),
+    "SharedKeyEmpty": (
+        403,
+        "This AI Horde shared key has no kudos remaining. Check its allowance in AI Horde.",
+    ),
+    "KudosUpfront": (
+        403,
+        "AI Horde requires more kudos to accept this image request. Check your account balance or try a smaller image.",
+    ),
+    "TimeoutIP": (
+        503,
+        "AI Horde has temporarily restricted requests from this server's IP. Wait before retrying.",
+    ),
+    "NoEligibleWorker": _NO_WORKER,
+    "NoValidWorkers": _NO_WORKER,
+    "MaintenanceMode": (503, "AI Horde is undergoing maintenance. Try again later."),
+    "CorruptPrompt": (422, "AI Horde rejected the prompt under its content policy."),
+    "RequestExpired": (
+        504,
+        "The AI Horde image job expired before it finished. Retry to start a new job.",
+    ),
+}
 
 
 def horde_api_key() -> str:
@@ -22,10 +73,26 @@ def horde_api_key() -> str:
 
 
 def _response_object(response: httpx.Response) -> dict:
-    if response.status_code in {401, 403}:
+    if response.is_success:
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Expected an object from AI Horde")
+        return payload
+
+    # Use documented return codes only. Upstream messages may contain sensitive data.
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    code = payload.get("rc") if isinstance(payload, dict) else None
+    if isinstance(code, str) and code in _REQUEST_ERRORS:
+        raise HTTPException(*_REQUEST_ERRORS[code])
+    if response.status_code == 401:
+        raise HTTPException(*_INVALID_KEY)
+    if response.status_code == 403:
         raise HTTPException(
             502,
-            "AI Horde rejected this request. Check HORDE_API_KEY and the account's access in AI Horde.",
+            "AI Horde refused the request without specifying a reason. Verify the key and check your account's image access in AI Horde.",
         )
     if response.status_code == 429:
         raise HTTPException(
@@ -36,14 +103,7 @@ def _response_object(response: httpx.Response) -> dict:
             422,
             "AI Horde rejected the prompt or image settings. Try a different prompt or a smaller image.",
         )
-    if not response.is_success:
-        raise HTTPException(
-            502, "AI Horde is temporarily unavailable. Try again later."
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise ValueError("Expected an object from AI Horde")
-    return payload
+    raise HTTPException(502, "AI Horde is temporarily unavailable. Try again later.")
 
 
 def _image_result(status: dict) -> dict:
