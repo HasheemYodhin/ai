@@ -15,6 +15,14 @@ from dabba.providers.base import ReasoningDelta
 from dabba.providers.registry import ProviderRegistry
 
 
+FREEMODEL_HOST = (
+    "freemodel/glm-5.3-flash",
+    "glm-5.3-flash",
+    "https://freemodel.in/v1",
+    "FREEMODEL_API_KEY",
+)
+
+
 @pytest.fixture(
     params=[
         (
@@ -29,6 +37,7 @@ from dabba.providers.registry import ProviderRegistry
             "https://generativelanguage.googleapis.com/v1beta/openai",
             "GEMINI_API_KEY",
         ),
+        FREEMODEL_HOST,
     ]
 )
 def hosted(request, monkeypatch, tmp_path):
@@ -64,6 +73,18 @@ def hosted(request, monkeypatch, tmp_path):
             return httpx.Response(
                 403, json={"error": {"message": "Account verification required"}}
             )
+        if model.startswith("freemodel/"):
+            simulated_failure = {
+                "Verification required": (403, "telegram_verification_required"),
+                "Missing scope": (403, "insufficient_scope"),
+                "Quota exhausted": (402, "tokens_exhausted"),
+            }.get(body["messages"][-1]["content"])
+            if simulated_failure:
+                status, code = simulated_failure
+                return httpx.Response(
+                    status,
+                    json={"error": {"message": "Upstream diagnostic", "code": code}},
+                )
         common = {"id": "response", "created": 1, "model": body["model"]}
         usage = {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
         if not body.get("stream"):
@@ -180,7 +201,16 @@ def test_hosted_provider_catalog_and_chat(hosted, monkeypatch):
             agent_endpoints.VerifyApiKeyRequest(provider=entry["provider"])
         )
     )
-    assert verified["model"].startswith(("gemini-", "vyceai/"))
+    assert verified["model"].startswith(("gemini-", "vyceai/", "freemodel/"))
+    if model.startswith("freemodel/"):
+        assert {item["id"] for item in catalog if item["provider"] == "freemodel"} == {
+            "freemodel/claude-haiku-5.5",
+            "freemodel/deepseek-v4.1-flash-1017",
+            "freemodel/glm-5.3-flash",
+            "freemodel/gpt-6.2-astra",
+            "freemodel/grok-4.7",
+        }
+        assert requests[-1]["max_tokens"] == 2048
 
 
 def test_hosted_provider_streaming_tool_call(hosted):
@@ -236,3 +266,21 @@ def test_hosted_stream_preserves_output_limit_finish(hosted):
     )
     assert output == ["Checking"]
     assert finish_out["reason"] == "length"
+
+
+@pytest.mark.parametrize("hosted", [FREEMODEL_HOST], indirect=True)
+@pytest.mark.parametrize(
+    ("prompt", "message"),
+    [
+        ("Verification required", "Complete Telegram verification"),
+        ("Missing scope", "inference scope"),
+        ("Quota exhausted", "Check your FreeModel token balance"),
+    ],
+)
+def test_freemodel_returns_actionable_errors_without_retry(hosted, prompt, message):
+    registry, model, requests = hosted
+    with pytest.raises(ProviderFailure, match=message) as error:
+        registry.chat([{"role": "user", "content": prompt}], model)
+    assert "Upstream diagnostic" not in str(error.value)
+    assert not error.value.retryable
+    assert len(requests) == 1

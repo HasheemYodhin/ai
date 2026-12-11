@@ -553,7 +553,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
           return { kind: 'file', title: file.name, messageId: attachmentMessage.id, pages }
         }),
       }, conversationId)
-      const titleModel = models.find(item => item.has_key && item.provider !== 'dabba' && item.tier === 'low')
+      const titleModel = models.find(item => item.has_key && item.provider !== 'dabba' && item.provider !== 'freemodel' && item.tier === 'low')
         ?? models.find(item => item.has_key && item.provider === 'nvidia' && item.tier === 'medium')
       if (
         !truncated && onConversationTitle && titleModel && fullContent.trim() && userMessage &&

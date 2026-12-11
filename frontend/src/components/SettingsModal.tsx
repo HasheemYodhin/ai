@@ -60,6 +60,7 @@ const KEY_PROVIDER_LABELS: Record<string, string> = {
   nvidia: 'NVIDIA',
   huggingface: 'Hugging Face',
   vyceai: 'VyceAI',
+  freemodel: 'FreeModel',
 }
 
 const TIER_STYLES: Record<string, string> = {
@@ -878,6 +879,11 @@ export function SettingsModal({ isOpen, initialTab, onClose }: SettingsModalProp
                             {hasKey ? (keyChecks[provider] ? 'Verified' : fromEnvironment ? 'Server environment' : 'Configured · unverified') : 'Not configured'}
                           </span>
                         </div>
+                        {provider === 'freemodel' && (
+                          <p className="text-xs text-text-tertiary">
+                            Verify Telegram in FreeModel, then create an API key with the inference scope.
+                          </p>
+                        )}
                         {hasKey && (
                           <div className="flex flex-wrap items-center gap-2 text-xs text-text-tertiary">
                             <button type="button" onClick={() => void handleTestKey(provider)} disabled={keyBusy !== null}

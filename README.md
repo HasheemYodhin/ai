@@ -316,6 +316,7 @@ Add a provider key under **Settings → API Keys**, or set the matching environm
 | 🟩 NVIDIA | `NVIDIA_API_KEY` | Nemotron chat and FLUX.1-dev image generation |
 | 🔷 Google | `GEMINI_API_KEY` | Gemini chat, reasoning, and vision on supported models |
 | 🌀 VyceAI | `VYCEAI_API_KEY` | GLM 5.3 Flash, Nemotron 3.5 Super VL, GPT-OSS 120B, and Wave |
+| FreeModel | `FREEMODEL_API_KEY` | Five [free-plan chat models](https://freemodel.in/docs/free-plan), with a shared quota and one-time Telegram verification |
 | ⚫ OpenAI | `OPENAI_API_KEY` | GPT chat and optional hosted transcription |
 | 🟠 Anthropic | `ANTHROPIC_API_KEY` | Claude chat and tool use |
 | 🤗 Hugging Face | `HF_TOKEN` | Supported hosted models |

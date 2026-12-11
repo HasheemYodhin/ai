@@ -1647,7 +1647,9 @@ def create_agent_router() -> APIRouter:
                 status_code=422, detail="No chat model can test this key."
             )
         # Hosted reasoning models may spend part of this budget before returning text.
-        token_budget = 512 if model.provider in {"google", "vyceai"} else 16
+        token_budget = {"google": 512, "vyceai": 512, "freemodel": 2048}.get(
+            model.provider, 16
+        )
         try:
             reply = await asyncio.to_thread(
                 registry._chat_once,

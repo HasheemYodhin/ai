@@ -313,6 +313,7 @@ PROVIDER_ORDER = [
     "nvidia",
     "huggingface",
     "vyceai",
+    "freemodel",
     "ollama",
 ]
 PROVIDER_LABELS = {
@@ -323,6 +324,7 @@ PROVIDER_LABELS = {
     "nvidia": "▶  NVIDIA NIM",
     "huggingface": "🤗 HUGGING FACE",
     "vyceai": "◇  VYCEAI",
+    "freemodel": "◇  FREEMODEL",
     "ollama": "○  LOCAL (Ollama)",
 }
 TIER_COLOR = {
@@ -1028,6 +1030,7 @@ _PROVIDERS = [
     ("nvidia", "NVIDIA NIM", "nvapi-…"),
     ("huggingface", "Hugging Face", "hf_…"),
     ("vyceai", "VyceAI", "API key…"),
+    ("freemodel", "FreeModel", "fm_…"),
 ]
 
 
@@ -1802,8 +1805,11 @@ class DabbaTUI(App[None]):
                     None,
                 )
                 if not entry:
+                    valid_providers = " ".join(
+                        provider for provider, _, _ in _PROVIDERS
+                    )
                     self._post_system(
-                        f"Unknown provider: {pid}  — valid: anthropic openai google nvidia huggingface vyceai"
+                        f"Unknown provider: {pid}  — valid: {valid_providers}"
                     )
                     return
                 p, label, ph = entry

@@ -49,6 +49,53 @@ def normalize_provider_error(
         return exc
     raw = str(exc)
     lowered = raw.lower()
+    if provider == "freemodel":
+        status = getattr(exc, "status_code", None)
+        code = getattr(exc, "code", None)
+        guidance = {
+            "telegram_verification_required": "Complete Telegram verification in the FreeModel dashboard.",
+            "upgrade_required": "That model requires a paid FreeModel plan. Choose a free-plan model.",
+            "insufficient_scope": "Use a FreeModel API key with the inference scope.",
+        }
+        if status in {401, 403} or "api key not set" in lowered:
+            return ProviderFailure(
+                guidance.get(
+                    code,
+                    "Add or replace your FreeModel key in Settings → API Keys.",
+                ),
+                "provider_authentication",
+                False,
+                status or 401,
+                provider,
+                model,
+            )
+        if status == 402:
+            return ProviderFailure(
+                "Check your FreeModel token balance or key limit in the FreeModel dashboard.",
+                "provider_quota",
+                False,
+                402,
+                provider,
+                model,
+            )
+        if status == 413:
+            return ProviderFailure(
+                "This request is too large for your FreeModel plan. Shorten the prompt or start a new chat.",
+                "context_length_exceeded",
+                False,
+                413,
+                provider,
+                model,
+            )
+        if status == 404:
+            return ProviderFailure(
+                "This model is currently unavailable from FreeModel. Choose another model.",
+                "provider_model_unavailable",
+                False,
+                404,
+                provider,
+                model,
+            )
     if provider == "vyceai":
         if "api key not set" in lowered:
             return ProviderFailure(

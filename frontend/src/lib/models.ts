@@ -43,6 +43,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   aihorde: 'AI Horde',
   huggingface: 'Hugging Face',
   vyceai: 'VyceAI',
+  freemodel: 'FreeModel',
   ollama: 'Ollama',
 }
 
