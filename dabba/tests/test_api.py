@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from dabba.api import create_app
 from dabba.api.auth import authenticate_request
@@ -650,7 +651,10 @@ class TestFastAPIApp:
             assert response.status_code in [200, 401, 404]
 
 
-def test_authenticated_stream_reports_usage_and_done(monkeypatch, tmp_path):
+@pytest.mark.parametrize("finish_reason", ["stop", "length"])
+def test_authenticated_stream_reports_usage_and_done(
+    monkeypatch, tmp_path, finish_reason
+):
     from dabba.platform import core
     from dabba.platform.services import IdentityService
     from dabba.providers.base import ReasoningDelta
@@ -662,11 +666,12 @@ def test_authenticated_stream_reports_usage_and_done(monkeypatch, tmp_path):
     user = identity.signup("Stream test", email, "temporary-test-password")
     session = identity.login(email, "temporary-test-password")
 
-    async def provider_stream(request, messages, engine, usage):
+    async def provider_stream(request, messages, engine, usage, finish_out):
         yield None
         yield ReasoningDelta("Separate thought")
         yield "Streaming reply"
         usage.update(prompt_tokens=10, completion_tokens=3, total_tokens=13)
+        finish_out["reason"] = finish_reason
 
     monkeypatch.setattr(
         "dabba.api.chat_endpoints._stream_provider_response", provider_stream
@@ -686,12 +691,14 @@ def test_authenticated_stream_reports_usage_and_done(monkeypatch, tmp_path):
     assert ": keepalive\n\n" in response.text
     assert "Streaming reply" in response.text
     assert '"reasoning_content": "Separate thought"' in response.text
+    assert f'"finish_reason": "{finish_reason}"' in response.text
     assert response.text.endswith("data: [DONE]\n\n")
     recovery = client.get(
         "/v1/conversations/recovery?request_id=stream-test-recovery", headers=headers
     )
     assert recovery.is_success
     assert recovery.json()["result"]["content"] == "Streaming reply"
+    assert recovery.json()["result"]["finish_reason"] == finish_reason
     usage = identity.store.fetchone(
         "SELECT prompt_tokens, completion_tokens FROM model_usage WHERE user_id=?",
         (user["id"],),

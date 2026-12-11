@@ -108,7 +108,8 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
   const isUser = message.role === 'user'
   const isError = message.error
   const abandonedReply = !isStreaming && (message.replyState === 'waiting' || message.replyState === 'stalled')
-  const canRetry = isError || abandonedReply || message.replyState === 'stopped'
+  const truncated = message.replyState === 'truncated'
+  const canRetry = isError || abandonedReply || message.replyState === 'stopped' || truncated
   const hasFiles = Boolean(message.generatedFiles?.length)
   const isDocument = Boolean(message.documentRequest || hasFiles)
   const [copied, setCopied] = useState(false)
@@ -603,7 +604,7 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
             </ul>
           </details>
         )}
-        {!isUser && message.replyState && <p role="status" className="mt-2 text-xs text-text-tertiary">{abandonedReply ? 'Reply interrupted' : { waiting: 'Waiting for the model', stalled: 'The model is taking longer than expected.', stopped: 'Reply stopped', failed: 'Reply failed' }[message.replyState]}</p>}
+        {!isUser && message.replyState && <p role="status" className="mt-2 text-xs text-text-tertiary">{abandonedReply ? 'Reply interrupted' : { waiting: 'Waiting for the model', stalled: 'The model is taking longer than expected.', stopped: 'Reply stopped', failed: 'Reply failed', truncated: 'The reply reached the output limit. Increase Max Completion Output or retry with another model.' }[message.replyState]}</p>}
         {!isUser && message.replyState === 'stalled' && writing && onRegenerate && <RegenerateMenu retry retryFromModel={message.model} onRegenerate={overrides => onRegenerate(message.id, overrides)} />}
         {!writing && (onRecover || (!isUser && canRetry && onRegenerate)) && (
           <div className="mt-2 flex flex-wrap gap-2">
@@ -613,7 +614,7 @@ export const MessageBubble = memo(function MessageBubble({ message, isStreaming,
               </button>
             )}
             {!isUser && canRetry && !message.agentActivity && onRegenerate && <RegenerateMenu retry retryFromModel={message.model} onRegenerate={overrides => onRegenerate(message.id, overrides)} />}
-            {!isUser && isError && onRegenerate && (
+            {!isUser && (isError || truncated) && onRegenerate && (
               <button type="button" className="rounded-lg border border-border px-2 py-1 text-xs text-accent dark:border-border-dark" onClick={() => onRegenerate(message.id)}>
                 Retry
               </button>

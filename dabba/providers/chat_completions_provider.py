@@ -61,6 +61,7 @@ class ChatCompletionsProvider(BaseProvider):
     def stream_chat(self, messages, model, max_tokens=4096, temperature=0.7, **kwargs):
         params = self._params(messages, model, max_tokens, temperature, kwargs)
         cancel = kwargs.get("cancel_event")
+        finish_out = kwargs.get("finish_out")
         if cancel is not None and cancel.is_set():
             return
         if self.stream_usage:
@@ -75,7 +76,10 @@ class ChatCompletionsProvider(BaseProvider):
                     self._record_usage(chunk.usage, kwargs.get("usage_out"))
                     if not chunk.choices:
                         continue
-                    delta = chunk.choices[0].delta
+                    choice = chunk.choices[0]
+                    if finish_out is not None and choice.finish_reason:
+                        finish_out["reason"] = choice.finish_reason
+                    delta = choice.delta
                     reasoning = getattr(delta, "reasoning_content", None)
                     if (
                         isinstance(reasoning, str)

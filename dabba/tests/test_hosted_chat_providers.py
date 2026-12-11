@@ -108,6 +108,21 @@ def hosted(request, monkeypatch, tmp_path):
             for delta in deltas
         ]
         frames.append(
+            {
+                **common,
+                "object": "chat.completion.chunk",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {},
+                        "finish_reason": "tool_calls"
+                        if body.get("tools")
+                        else "length",
+                    }
+                ],
+            }
+        )
+        frames.append(
             {**common, "object": "chat.completion.chunk", "choices": [], "usage": usage}
         )
         return httpx.Response(
@@ -206,3 +221,18 @@ def test_vyceai_rejection_identifies_the_provider(hosted):
         return
     with pytest.raises(ProviderFailure, match="VyceAI rejected the request"):
         registry.chat([{"role": "user", "content": "Reject test"}], model)
+
+
+def test_hosted_stream_preserves_output_limit_finish(hosted):
+    registry, model, _ = hosted
+    finish_out = {}
+    output = list(
+        registry.stream_chat(
+            [{"role": "user", "content": "Write a long reply."}],
+            model,
+            max_tokens=5,
+            finish_out=finish_out,
+        )
+    )
+    assert output == ["Checking"]
+    assert finish_out["reason"] == "length"

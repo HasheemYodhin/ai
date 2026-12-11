@@ -424,6 +424,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const apiMessages = [systemMessage, ...historyMessages]
 
     let lastUsage: Message['usage']
+    let truncated = false
     let fullContent = ''
     let latestChunk: Partial<Message> | undefined
     let frame: number | undefined
@@ -481,6 +482,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
           requestId,
           onChunk: (chunk) => {
             if (chunk.usage) lastUsage = chunk.usage
+            if (chunk.finishReason === 'length') truncated = true
             if (chunk.content.trim() && chunk.content !== previousContent) {
               previousContent = chunk.content
               trackResponse()
@@ -512,6 +514,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       if (fallbackModel && NVIDIA_CAPACITY_RE.test(fullContent)) {
         responseModel = fallbackModel
         lastUsage = undefined
+        truncated = false
         updateMessage(assistantId, {
           content: '',
           model: responseModel,
@@ -527,7 +530,8 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
 
       clearTimeout(waitingTimer)
       if (!fullContent.trim()) throw new Error('The model returned an empty reply.')
-      const documentReply = documentRequest && userMessage
+      if (truncated && documentRequest) markDocumentEnded(assistantId, 'failed', conversationId)
+      const documentReply = documentRequest && userMessage && !truncated
         ? await buildDocumentReply(fullContent, documentRequest, userMessage,
             (documentProgress, generatedFiles) => updateMessage(assistantId, { documentProgress, generatedFiles }, conversationId, false),
             attachmentMessage, abortController.signal)
@@ -535,7 +539,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       if (abortController.signal.aborted) throw new DOMException('Aborted', 'AbortError')
       updateMessage(assistantId, {
         ...documentReply,
-        replyState: undefined,
+        replyState: truncated ? 'truncated' : undefined,
         model: responseModel,
         timestamp: Date.now(),
         error: false,
@@ -552,7 +556,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       const titleModel = models.find(item => item.has_key && item.provider !== 'dabba' && item.tier === 'low')
         ?? models.find(item => item.has_key && item.provider === 'nvidia' && item.tier === 'medium')
       if (
-        onConversationTitle && titleModel && fullContent.trim() && userMessage &&
+        !truncated && onConversationTitle && titleModel && fullContent.trim() && userMessage &&
         !conversationId.startsWith('__') && historyMessages.filter(message => message.role === 'user').length === 1 &&
         !historyMessages.some(message => message.role === 'assistant')
       ) {
@@ -888,7 +892,9 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
     const promptTokens = result.usage?.prompt_tokens ?? 0
     const completionTokens = result.usage?.completion_tokens ?? 0
     let reply: Partial<Message> = { content: result.content }
-    if (latest.documentRequest) {
+    const truncated = result.finish_reason === 'length'
+    if (truncated && latest.documentRequest) markDocumentEnded(id, 'failed', conversationId)
+    if (latest.documentRequest && !truncated) {
       const conversation = conversationMessagesRef.current.get(conversationId) ?? []
       const history = conversation.slice(0, conversation.indexOf(latest)).reverse()
       const userMessage = history.find(message => message.role === 'user')
@@ -923,7 +929,7 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
       if (conversationMessagesRef.current.get(conversationId)?.find(message => message.id === id)?.recoveryRequestId !== requestId) return
     }
     updateMessage(id, {
-      ...reply, model: result.model, timestamp: Date.now(), replyState: undefined,
+      ...reply, model: result.model, timestamp: Date.now(), replyState: truncated ? 'truncated' : undefined,
       interrupted: false, error: false, recoveryRequestId: undefined,
       usage: result.usage ? { promptTokens, completionTokens, totalTokens: result.usage.total_tokens ?? promptTokens + completionTokens } : undefined,
     }, conversationId)
@@ -985,9 +991,11 @@ export function useChat({ activeConversationId = null, onConversationUpdate, onC
 
     setMessages([...history, assistantMessage, ...currentMessages.slice(index + 1)])
     const wasImage = previous.imageGeneration || !!previous.generatedImages?.length
+    const retryPreviousModel = wasImage || previous.replyState === 'truncated'
+      || (previous.error && !(previous.documentRequest && isImageModel(previous.model)))
     await runCompletion(history, assistantMessage.id, {
       ...overrides,
-      model: overrides?.model ?? (wasImage || (previous.error && !(previous.documentRequest && isImageModel(previous.model))) ? previous.model : undefined),
+      model: overrides?.model ?? (retryPreviousModel ? previous.model : undefined),
       imageGeneration: !overrides?.model && wasImage,
       documentRequest: previous.documentRequest,
       systemPromptOverride: previous.replySystemPrompt,

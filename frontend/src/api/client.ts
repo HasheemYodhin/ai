@@ -369,7 +369,7 @@ export class ApiClient {
 
   recoverChatReply(requestId: string): Promise<{
     status: string
-    result: { content: string; model: string; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } } | null
+    result: { content: string; model: string; finish_reason?: 'stop' | 'length'; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } } | null
   }> {
     return this.chatToolsRequest(`/recovery?request_id=${encodeURIComponent(requestId)}`)
   }

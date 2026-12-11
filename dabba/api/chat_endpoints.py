@@ -383,6 +383,7 @@ async def _handle_streaming_chat(
 
         if req.model and not req.model.startswith("dabba"):
             usage_holder: Dict[str, int] = {}
+            finish_out: Dict[str, str] = {}
             complete_text = ""
             event_buffer = ""
             started = last_checkpoint = time.monotonic()
@@ -390,7 +391,9 @@ async def _handle_streaming_chat(
             last_status_check = -float("inf")
             try:
                 async with aclosing(
-                    _stream_provider_response(req, messages, model_engine, usage_holder)
+                    _stream_provider_response(
+                        req, messages, model_engine, usage_holder, finish_out
+                    )
                 ) as upstream:
                     async for token in upstream:
                         if time.monotonic() - last_status_check >= 1:
@@ -437,7 +440,21 @@ async def _handle_streaming_chat(
                 if await stopped():
                     yield stopped_event
                     return
+                finish_reason = (
+                    "length" if finish_out.get("reason") == "length" else "stop"
+                )
                 if not complete_text.strip():
+                    if finish_reason == "length":
+                        from dabba.platform.provider_gateway import ProviderFailure
+
+                        raise ProviderFailure(
+                            "The model reached its output limit before producing a reply. "
+                            "Increase Max Completion Output or retry with another model.",
+                            "provider_output_limit",
+                            False,
+                            422,
+                            model=req.model,
+                        )
                     raise RuntimeError("The model returned an empty reply.")
                 if tasks:
                     if event_buffer:
@@ -456,10 +473,11 @@ async def _handle_streaming_chat(
                             "content": complete_text,
                             "usage": usage_holder,
                             "model": req.model,
+                            "finish_reason": finish_reason,
                         },
                     )
                 yield handler.create_chunk(
-                    "", index=0, finish_reason="stop", usage=usage_holder or None
+                    "", index=0, finish_reason=finish_reason, usage=usage_holder or None
                 )
                 yield "data: [DONE]\n\n"
             except (asyncio.CancelledError, GeneratorExit):
@@ -660,6 +678,7 @@ async def _stream_provider_response(
     messages: list,
     model_engine: Optional[object],
     usage_out: Optional[Dict[str, int]] = None,
+    finish_out: Optional[Dict[str, str]] = None,
 ) -> AsyncGenerator[Optional[str], None]:
     del model_engine
     from dabba.api.agent_endpoints import _get_agent_proxy
@@ -674,6 +693,7 @@ async def _stream_provider_response(
         model=req.model,
         effort=resolved_effort,
         usage_out=usage_out,
+        finish_out=finish_out,
         cancel_event=cancelled,
         include_reasoning=True,
         **overrides,

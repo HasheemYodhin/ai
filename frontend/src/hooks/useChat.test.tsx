@@ -90,6 +90,26 @@ describe('useChat multi-conversation execution', () => {
     }
   })
 
+  it('preserves a truncated reply and retries without duplicating the prompt', async () => {
+    const chat = vi.spyOn(apiClient, 'chat')
+      .mockImplementationOnce(async (_messages, options) => {
+        options?.onChunk?.({ content: 'The first step is', finishReason: 'length' })
+        return 'The first step is'
+      })
+      .mockResolvedValueOnce('Full answer')
+    const { result } = renderHook(() => useChat({ activeConversationId: 'chat' }), { wrapper })
+    await act(async () => { await result.current.sendMessage('Explain the steps') })
+
+    const [prompt, reply] = result.current.messages
+    expect(reply).toMatchObject({ content: 'The first step is', replyState: 'truncated', error: false })
+    await act(async () => { await result.current.regenerate(reply.id, { model: 'gemini-3.5-flash-lite' }) })
+
+    expect(chat).toHaveBeenCalledTimes(2)
+    expect(result.current.messages).toHaveLength(2)
+    expect(result.current.messages[0]).toEqual(prompt)
+    expect(result.current.messages[1]).toMatchObject({ content: 'Full answer', replyState: undefined })
+  })
+
   it('stops a stalled reply and retries with the original prompt, context, and user message', async () => {
     vi.useFakeTimers()
     try {

@@ -35,7 +35,7 @@ export type ChatSource =
   | { kind: 'file'; title: string; messageId: string; pages?: number[] }
 
 export interface Message {
-  replyState?: 'waiting' | 'stalled' | 'stopped' | 'failed'
+  replyState?: 'waiting' | 'stalled' | 'stopped' | 'failed' | 'truncated'
   replySystemPrompt?: string
   id: string
   role: 'user' | 'assistant' | 'system'
